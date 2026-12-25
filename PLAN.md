@@ -1,0 +1,221 @@
+# pengvin-solitaire — Formalized Plan
+
+Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car game's title.
+Written in Rust as a native PengVIn mod (ABI 1.7), depending on the `pengvin-mod` crate
+copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout ideas only, no code copied.
+
+**Status:** planning complete, awaiting implementation (switch agents to begin).
+
+**Revision history:**
+- Rev 1: initial formalization.
+- Rev 2: first-pass review — `crate-type = ["cdylib", "rlib"]` (cdylib-only breaks `tests/*.rs`, verified), `App::chosen()` noted in the wiring contract, pointer-input and license nuances clarified.
+
+## 0. Reference files (full paths — check them directly, do not assume location)
+
+| Path | What it is | Used for |
+|---|---|---|
+| `/home/zeke/Documentos/Repos/Game-DeVIce/crates/pengvin-mod/` | The PengVIn mod library (ABI 1.7), Rust, GPL-3.0 | Copied verbatim into `pengvin-solitaire/crates/pengvin-mod/`. Key file: `/home/zeke/Documentos/Repos/Game-DeVIce/crates/pengvin-mod/src/phone.rs` (App trait, PRESS_* codes, paint API) |
+| `/home/zeke/Documentos/Repos/Game-DeVIce/src/font.rs` | 5×7 dot font, A–Z | Copied to `src/font.rs`; extend with ♠/♣ bitmaps in M2 |
+| `/home/zeke/Documentos/Repos/Game-DeVIce/SWAP-THE-PHONE.md` | "How I swapped the phone" guide | Part 1 is the exact minimal-mod template (Cargo.toml, mod.toml, lib.rs shape) used in M0 |
+| `/home/zeke/Documentos/Repos/Game-DeVIce/src/hand.rs` | Game-DeVIce's `App` impl example | Pattern for `opened`/`press`/`closed` wiring |
+| `/home/zeke/Documentos/Repos/Game-DeVIce/rust-toolchain.toml` | Toolchain pin (channel 1.100.1) | Copied as-is |
+| `/home/zeke/Documentos/Repos/Game-DeVIce/Cargo.toml` | cdylib + path-dep + GPL-3.0-only layout | Shape of our `Cargo.toml` |
+| `/home/zeke/Documentos/Repos/solitaire.gg/shared/src/main/scala/models/game/` | solitaire.gg rules core (Scala, MIT) | Rules reference only when translating Klondike logic (M1). Nothing copied — Scala → Rust rewrite |
+| `/home/zeke/Documentos/Repos/solitaire.gg/shared/src/main/scala/models/pile/` | solitaire.gg pile options/sets (MIT) | Architecture reference if variants (spider/freecell) are ever added (M4 backlog) |
+| `/home/zeke/Documentos/Repos/ats-gaze-tracker/PLAN.md` | Format exemplar for this document | Structure: decisions table, layout, contracts, milestones w/ acceptance, risks, testing |
+| `/home/zeke/Documentos/Repos/ats-gaze-tracker/AGENTS.md` | Format exemplar for the working agreement | `pengvin-solitaire/AGENTS.md` adapts it (Go→Rust, `go test`→`cargo test`, camera→game process) |
+| `/home/zeke/Documentos/Repos/pengvin-solitaire/` | The empty target repo | Where PLAN.md/AGENTS.md land as first implementation step |
+
+---
+
+## 1. Confirmed decisions
+
+| Decision | Choice | Rationale |
+|---|---|---|
+| Language | Rust, toolchain pinned via `rust-toolchain.toml` (channel `1.100.1`, edition 2024 — same as Game-DeVIce) | The PengVIn mod ABI 1.7 is a C ABI and the provided `pengvin-mod` crate is Rust; SWAP-THE-PHONE.md says "you need a little Rust" for exactly this. Any other language would hand-roll bindings to the same C ABI. |
+| License | **GPL-3.0-only** | We copy `crates/pengvin-mod` and `src/font.rs` from Game-DeVIce (GPL-3.0). solitaire.gg is MIT but is inspiration only — nothing copied from it. |
+| Variant | Klondike only, **draw 1** | Smallest ruleset; variants are a backlog item (Section 6). |
+| Input model | Cursor-based: arrows/D-pad move a selection, **accept** picks up / places, **back** cancels a carry or closes, **wheel** cycles the stock | The phone API delivers only abstract presses (`PRESS_UP/DOWN/LEFT/RIGHT/ACCEPT/BACK/FIRST/SECOND`, `wheel`) — **no pointer coordinates**. Drag & drop like solitaire.gg's mouse UI is impossible through the app API; a cursor UI is simpler and plays fine. |
+| Rendering | Software raster into a 512×1024 RGBA buffer, painted via `host.phone().paint` only when state changes | Screen is fixed size; no GPU work needed. Same pattern as Game-DeVIce's `glass.rs` (`compose` returns `Option` — paint only on change). |
+| Game logic | Pure module `src/game.rs`, zero pengvin imports, seeded RNG, fully unit-testable headless | Rules are the risky part; isolate them so tests run without the game process (mirrors Game-DeVIce's `tests/`). |
+| Persistence | Plain text files in `host.data_dir()`: one save file (game state) + one stats file | No serde dependency needed for MVP; format is 52 card indices + a few counters. |
+| Placement | Standalone mod folder `pengvin-solitaire`, own tile on the phone home screen | User's choice. **Do not bind F6** (Game-DeVIce uses it; SWAP-THE-PHONE.md warns both mods conflict on F6 and the phone). Open the app via its tile only in MVP. |
+| Plan location | This file becomes `PLAN.md` at repo root as first implementation step | |
+
+## 2. Repo layout
+
+```
+pengvin-solitaire/
+├── PLAN.md                   # this document
+├── AGENTS.md                 # working agreement (human owns git)
+├── Cargo.toml                # crate-type ["cdylib", "rlib"] "pengvin-solitaire", dep: pengvin-mod (path)
+├── rust-toolchain.toml       # channel 1.100.1, profile minimal (copy of Game-DeVIce's)
+├── mod.toml                  # name, version, author, description, library, abi = "1.7", enabled
+├── crates/
+│   └── pengvin-mod/          # copied VERBATIM from Game-DeVIce (GPL-3.0), ABI 1.7
+├── src/
+│   ├── lib.rs                # NativeMod::init → host.phone().add(tile, app); App impl wiring
+│   ├── game.rs               # PURE Klondike engine: deck, piles, moves, win check (no pengvin imports)
+│   ├── rng.rs                # seeded xorshift/PCG — deterministic deals for tests and fixtures
+│   ├── ui.rs                 # cursor state machine + 512×1024 RGBA software renderer
+│   ├── font.rs               # 5×7 dot font (copied from Game-DeVIce) + suit glyph bitmaps
+│   └── saves.rs              # save/resume + stats files under host.data_dir()
+└── tests/
+    └── game.rs               # integration tests over the pure engine (seeded deals)
+```
+
+Not needed (deliberately excluded, unlike Game-DeVIce): emulator cores, `phoneswap.rs`,
+hand poses, zoom, link cable, VISE. If any of those come back later, they are separate milestones.
+
+**`crate-type` note (Rev 2):** Game-DeVIce ships `crate-type = ["cdylib"]` only, which leaves
+`tests/*.rs` integration tests unable to import the crate ("unresolved or unlinked crate"; verified
+empirically — and Game-DeVIce's own `tests/` dir holds ROM assets, not Rust tests). Ours is
+`crate-type = ["cdylib", "rlib"]`: `cargo test` links the rlib, the shipped artifact is still the cdylib.
+
+## 3. Data contracts (the seams)
+
+```rust
+// game.rs — pure, no pengvin imports, no IO
+#[derive(Clone, Copy, PartialEq, Eq)] pub struct Card(pub u8);   // 0..51; suit = c / 13, rank = c % 13
+pub struct Game {
+    pub stock: Vec<Card>,          // draw pile (draw 1)
+    pub waste: Vec<Card>,          // face-up, top = last
+    pub tableau: [Vec<Card>; 7],  // pile i starts with i+1 cards, top face up
+    pub foundations: [Vec<Card>; 4], // built A→K, one suit each
+    pub moves: u32,               // counter for stats
+    seed: u64,
+}
+impl Game {
+    pub fn new(seed: u64) -> Self;                    // shuffle via rng.rs
+    pub fn draw(&mut self) -> bool;                    // stock→waste; empty stock recycles waste (unlimited redeals)
+    pub fn can_lift(&self, pile: usize, from: usize) -> bool;   // face-up run, descending alternating colors
+    pub fn can_place(&self, card: Card, pile: Pile) -> bool;    // tableau: descending, opposite color; empty: King only; foundation: same suit A→K
+    pub fn move_run(&mut self, from: Pile, from_idx: usize, to: Pile) -> bool; // validates + applies; auto-flips exposed card
+    pub fn is_won(&self) -> bool;                      // all 52 on foundations
+    pub fn encode(&self) -> String; pub fn decode(&str) -> Option<Self>; // save format: whitespace-separated 0..51
+}
+pub enum Pile { Stock, Waste, Tableau(usize), Foundation(usize) }
+```
+
+### UI contract (ui.rs)
+
+```rust
+pub struct Cursor { pub pile: Pile, pub idx: usize }   // which pile, which card/position in it
+pub fn render(game: &Game, cursor: &Cursor, won: bool, buf: &mut [u8; 512 * 1024 * 4]);
+```
+
+- Layout (512×1024): top row = stock, waste, 4 foundations; below = 7 tableau columns
+  (Windows-Klondike arrangement). Card ~64×96 px; cursor = highlight border + lift.
+- Suit glyphs: ♥ ♦ as simple shapes, ♠ ♣ as small bitmaps added to `font.rs` (which is A–Z only).
+
+### Wiring contract (lib.rs)
+
+- `NativeMod::init`: build `Game`, register one `Listing { key: "solitaire", name: "Solitaire", .. }`
+  via `host.phone().add`; store app id in an `AtomicU32` (same shape as SWAP-THE-PHONE.md Part 1).
+- `App::chosen()`: fires when the player chooses the tile — before `opened`, and also while the app is
+  locked. MVP: no-op (or mirror `opened`); decide during M0 testing.
+- `App::press(press, again) -> bool`: map presses to game actions, mutate state, set `dirty` flag.
+  **Must return at once** (phone.rs: callbacks are on the title's script thread) — no rendering, no IO here.
+- `NativeMod::tick(frame, dt, player_ready)`: if `dirty` (or animation timer), render into the buffer and
+  `host.phone().paint(id, rgba)`. This hook exists on `NativeMod` (Game-DeVIce uses it the same way).
+- `App::closed(why)`: on any `CLOSED_*`, encode current game to the save file (small, sync write is fine);
+  on next `opened()`, load save or deal new game.
+- `App::wheel(notches)`: cycle stock draws (draw 1: one notch = one draw, or jump to top/bottom of waste).
+
+### Press mapping (MVP)
+
+| Press | Action |
+|---|---|
+| LEFT/RIGHT | move cursor between piles (top row and tableau row) |
+| UP/DOWN | within a pile: move selection to a card / to empty-pile slot |
+| ACCEPT | pick up a run (cursor validates `can_lift`), then place on cursor's pile (`move_run`); on stock: draw; on waste/foundation top: pick up |
+| BACK | cancel a carried run; if nothing carried, close (default close behavior) |
+| FIRST/SECOND | unused in MVP (reserved: second = auto-foundation) |
+
+## 4. Execution model
+
+- All `App` callbacks arrive on the title's script thread and must return at once → press handlers only
+  mutate `Game` + set a `dirty` atomic; **rendering happens in `NativeMod::tick`**, frame-driven,
+  only when dirty. No channels, no threads, no mutexes in MVP: one state object, one thread.
+- Paint cost: 512×1024×4 = 2 MiB buffer, software fill only on state change — negligible.
+- Save on close: ~200 bytes sync write on the script thread; Game-DeVIce does comparable IO on this
+  thread (rom scan, saves). Acceptable; revisit only if it ever stalls (Section 6).
+- Lifecycle: app tile exists from mod load; game state lives for the session; save file is the bridge
+  across sessions and across putting the phone away (`CLOSED_AWAY`).
+
+## 5. Milestones (with acceptance criteria)
+
+### M0 — Skeleton & tile
+Cargo project per Section 2; copy `crates/pengvin-mod` verbatim from Game-DeVIce; `mod.toml`
+(abi 1.7); `lib.rs` with `declare_mod!`; app tile that paints a test pattern (e.g. color bars +
+"HELLO" in the dot font) and closes on Back.
+**Accept:** `cargo build --release` produces `libpengvin_solitaire.so`; installed in
+`~/.local/share/PengVIn/mods/pengvin-solitaire/`, the tile appears on the phone home screen,
+opens, paints, and Back closes it. `cargo test` green (empty suite OK). Game-DeVIce disabled during
+testing (F6 conflict).
+
+### M1 — Pure Klondike engine
+`game.rs` + `rng.rs` + `tests/game.rs`: seeded deals, draw-1 stock with waste recycling, run
+validation (descending, alternating colors), tableau/foundation placement rules (King-only empty
+piles, A→K same suit), auto-flip of exposed cards, win detection, encode/decode.
+**Accept:** `cargo test` covers: deal invariants (52 cards, 7 piles 1..7, 4 foundations empty);
+every legal move type; illegal moves rejected; a forced-win sequence reaches `is_won()`; encode→decode
+round-trips a mid-game state; seeded RNG reproduces deals exactly. Zero pengvin imports in `game.rs`
+(enforced by review; module compiles standalone).
+
+### M2 — Playable on the phone
+`ui.rs` board rendering (stock, waste, foundations, 7 columns, cursor highlight), press mapping per
+Section 3, tick-driven paint, win screen ("YOU WIN" + moves), new-game flow.
+**Accept:** a full Klondike game is winnable using only phone input (arrows + accept + back);
+cursor can reach every pile and card; back cancels a carry before closing; render never runs when
+nothing changed (dirty flag); no visible lag per press.
+
+### M3 — Persistence & stats
+`saves.rs`: save on every `CLOSED_*`, resume on open, "new game" action (BACK twice? — decide in
+M2 testing; simplest: a small title screen with New / Resume / Stats rows navigated by the same cursor
+model), stats file (games played, wins, best moves).
+**Accept:** putting the phone away mid-game and reopening resumes the exact state; stats persist
+across game restarts; save format versioned (one leading digit) so future changes can migrate.
+
+### M4 — Backlog (not committed; pick later)
+Draw-3 setting · card deal/move animations · sound via `host.audio().play_file` · undo ·
+hint/solver (solitaire.gg has a backtracking+propagation solver to study) · more variants
+(freecell/spider — solitaire.gg's pile-options architecture is the reference) · tile icon ·
+VISE pause-menu row · hotkey to open (must not collide with F6).
+
+## 6. Risks & open items
+
+1. **License propagation** — copying `pengvin-mod` + `font.rs` (GPL-3.0) makes this mod GPL-3.0-only.
+   Settled in Section 1; keep `NOTICE`-style attribution in README like Game-DeVIce does. (The vendored
+   `pengvin-mod` crate is GPL-3.0-**or-later**; releasing ours as GPL-3.0-only is compatible — we simply
+   don't exercise the "or later" grant.)
+2. **Game version dependence** — SWAP-THE-PHONE.md's *model swap* is version-pinned (1.0.2.1), but the
+   phone **app API** (ABI 1.7, runtime `add`) should be version-independent. Verify on M0 against the
+   installed PengVIn/game version; if the phone refuses mod apps, that's the first thing to debug.
+3. **No pointer coordinates** — cursor UI is a constraint, not a choice: the phone app API delivers only
+   abstract presses, so drag & drop is impossible through the app API. `host.input()` (pengvin-mod
+   `input.rs`) does expose `pointer_pos`/`pointer_view`, but in *window* space — mapping those onto the
+   phone's 512×1024 screen would be speculative; out of MVP scope either way.
+4. **F6 / phone conflicts** — Game-DeVIce must be disabled while testing (both mods want the phone).
+   Documented in README; M4 may add a distinct hotkey.
+5. **Save format drift** — versioned from M3; decode returns `None` on mismatch → fresh game, log it.
+6. **Suit glyphs** — `font.rs` is A–Z 5×7 only; ♠/♣ need small bitmap additions (trivial, M2).
+7. **Script-thread IO** — save-on-close writes on the title's thread; fine at ~200 B. If the game ever
+   hiccups on close, move to a write-behind thread (Game-DeVIce's `cable`/`keeper` patterns show how).
+8. **Win detection vs. "stuck"** — no auto-lose in MVP; player deals on. Solver/hint is M4.
+
+## 7. Testing strategy
+
+- `game.rs` is pure: every rule is a unit test with seeded RNG fixtures; no test needs the game process,
+  the `.so`, or PengVIn installed. `cargo test --release` is the gate for M1–M3.
+- `tests/game.rs`: integration tests over the public engine API (deal → scripted moves → win).
+- `ui.rs`: test layout math (pile rects fit 512×1024, no overlap), not golden pixels; a render smoke test
+  that `render` fills the buffer and changes it when state changes.
+- `saves.rs`: round-trip encode/decode, version mismatch → `None`.
+- Manual acceptance per milestone happens in the live game (M0 tile appears; M2 winnable; M3 resume).
+
+## 8. First implementation steps
+
+1. Switch agents. `git init pengvin-solitaire` (human owns git per AGENTS.md — agent does not commit).
+2. Copy this file to `pengvin-solitaire/PLAN.md` and `AGENTS.md` to the repo root.
+3. M0 per acceptance criteria above.
