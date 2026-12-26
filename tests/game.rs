@@ -1,7 +1,7 @@
 //! M1 acceptance tests over the pure Klondike engine (PLAN.md §5). No PengVIn, no game
 //! process: everything runs headless via `cargo test`.
 
-use pengvin_solitaire::game::{Card, Game, Pile};
+use pengvin_solitaire::game::{Card, Game, Pile, SAVE_VERSION};
 
 /// Card shorthand: suit 0 = spades, 1 = hearts, 2 = diamonds, 3 = clubs; rank 0 = Ace.
 fn c(suit: u8, rank: u8) -> Card {
@@ -28,7 +28,7 @@ fn crafted(stock: &[Card], waste: &[Card], tab: [&[Card]; 7], found: [&[Card]; 4
             stock_full.push(Card(i as u8));
         }
     }
-    let mut s = format!("{} {}", stock_full.len(), waste.len());
+    let mut s = format!("{} 0 {} {}", SAVE_VERSION, stock_full.len(), waste.len());
     for p in tab {
         s.push_str(&format!(" {}", p.len()));
     }
@@ -374,6 +374,7 @@ fn encode_decode_round_trips_a_mid_game_state() {
     assert_eq!(decoded.waste, g.waste);
     assert_eq!(decoded.tableau, g.tableau);
     assert_eq!(decoded.foundations, g.foundations);
+    assert_eq!(decoded.moves, g.moves, "the move counter survives the round-trip (M3 resume)");
     assert_eq!(decoded.seed(), 0, "the seed is not part of the save format");
 }
 
@@ -382,23 +383,32 @@ fn decode_rejects_malformed_saves() {
     let g = Game::new(9);
     let good = g.encode();
     let tokens: Vec<&str> = good.split_whitespace().collect();
-    assert_eq!(tokens.len(), 65);
+    // Format v1: version digit, move counter, 13 pile lengths, 52 cards.
+    assert_eq!(tokens.len(), 67);
+    assert_eq!(tokens[0], "1", "the leading token is the version digit");
 
     // Whitespace style is irrelevant.
     assert!(Game::decode(&good.replace(' ', "  \t ")).is_some(), "whitespace is fine");
-    assert!(Game::decode(&tokens[..64].join(" ")).is_none(), "64 tokens (one card short)");
-    assert!(Game::decode(&tokens[..].join(" ")).is_some(), "65 tokens");
+    assert!(Game::decode(&tokens[..66].join(" ")).is_none(), "66 tokens (one card short)");
+    assert!(Game::decode(&tokens[..].join(" ")).is_some(), "67 tokens");
+    // Unknown version: a future format must not decode as v1 (PLAN.md §6 risk 5).
+    let mut bad = tokens.clone();
+    bad[0] = "2";
+    assert!(Game::decode(&bad.join(" ")).is_none(), "version 2 is not this format");
+    let mut bad = tokens.clone();
+    bad[0] = "0";
+    assert!(Game::decode(&bad.join(" ")).is_none(), "version 0 is not this format");
     // Lengths that do not sum to 52.
     let mut bad = tokens.clone();
-    bad[0] = "25";
+    bad[2] = "25";
     assert!(Game::decode(&bad.join(" ")).is_none(), "lengths sum to 53");
     // Duplicate card.
     let mut bad = tokens.clone();
-    bad[13] = bad[14];
+    bad[15] = bad[16];
     assert!(Game::decode(&bad.join(" ")).is_none(), "duplicate card");
     // Out-of-range card.
     let mut bad = tokens.clone();
-    bad[13] = "52";
+    bad[15] = "52";
     assert!(Game::decode(&bad.join(" ")).is_none(), "card 52");
     // Garbage.
     assert!(Game::decode("not a save").is_none());

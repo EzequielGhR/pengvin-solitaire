@@ -4,7 +4,7 @@ Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car 
 Written in Rust as a native PengVIn mod (ABI 1.7), depending on the `pengvin-mod` crate
 copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout ideas only, no code copied.
 
-**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 code complete (2026-12-26), live acceptance pending.
+**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 code complete (2026-12-26), live acceptance pending; M3 landed + live-accepted (2026-12-26).
 
 **Revision history:**
 - Rev 1: initial formalization.
@@ -18,6 +18,11 @@ copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout 
 - Rev 5: M2 code complete — pure UI layer (`ui.rs`): cursor state machine, press mapping, 512×1024
   software renderer; ♠♥♦♣ glyphs in `font.rs`; `lib.rs` wired to the playable board via `Mutex<Ui>`.
   35 tests green headless (9 lib + 15 engine + 11 UI). Decisions in §5 M2.
+- Rev 6: M3 landed — versioned save format v1 (67 tokens: version digit, moves counter, 13 pile
+  lengths, 52 cards); `saves.rs` persistence layer (save + stats files under `host.data_dir()`,
+  corrupt/missing → fallback, never a panic); title screen (NEW GAME / RESUME / STATS) as the entry
+  point on every open; win edge records stats exactly once. 47 tests green headless (13 lib + 15
+  engine + 3 saves + 16 UI); live acceptance passed. Decisions in §5 M3.
 
 ## 0. Reference files (full paths — check them directly, do not assume location)
 
@@ -70,7 +75,9 @@ pengvin-solitaire/
 │   ├── font.rs               # 5×7 dot font (copied from Game-DeVIce) + suit glyph bitmaps
 │   └── saves.rs              # save/resume + stats files under host.data_dir()
 └── tests/
-    └── game.rs               # integration tests over the pure engine (seeded deals)
+    ├── game.rs               # integration tests over the pure engine (seeded deals, save round-trip)
+    ├── saves.rs              # persistence integration tests (resume, stats, corruption fallback)
+    └── ui.rs                 # UI tests (cursor, layout math, title/stats screens)
 ```
 
 Not needed (deliberately excluded, unlike Game-DeVIce): emulator cores, `phoneswap.rs`,
@@ -101,7 +108,7 @@ impl Game {
     pub fn can_place(&self, card: Card, pile: Pile) -> bool;    // tableau: descending, opposite color; empty: King only; foundation: same suit A→K
     pub fn move_run(&mut self, from: Pile, from_idx: usize, to: Pile) -> bool; // validates + applies; destination-driven: Foundation takes the source's top card (from_idx ignored), Tableau takes the run p[from_idx..]
     pub fn is_won(&self) -> bool;                      // all 52 on foundations
-    pub fn encode(&self) -> String; pub fn decode(&str) -> Option<Self>; // save format: 65 whitespace-separated tokens — 13 pile lengths (stock, waste, 7 tableau, 4 foundations) then the 52 card indices; unversioned until M3; decode is strict and sets seed 0
+    pub fn encode(&self) -> String; pub fn decode(&str) -> Option<Self>; // save format v1 (M3): 67 whitespace-separated tokens — version digit, moves counter, 13 pile lengths (stock, waste, 7 tableau, 4 foundations), then the 52 card indices; decode is strict, rejects unknown versions, and sets seed 0
 }
 pub enum Pile { Stock, Waste, Tableau(usize), Foundation(usize) }
 ```
@@ -110,7 +117,7 @@ pub enum Pile { Stock, Waste, Tableau(usize), Foundation(usize) }
 
 ```rust
 pub struct Cursor { pub pile: Pile, pub idx: usize }   // which pile, which position in it
-pub struct Ui { /* game, cursor, carrying, won — fields pub for the tests */ }
+pub struct Ui { /* game, cursor, carrying, won, mode, title_sel, choice, just_won, stats — fields pub for the tests */ }
 impl Ui {
     pub fn new(seed: u64) -> Self;                     // fresh deal, cursor on the stock
     pub fn press(&mut self, press: u32) -> bool;        // false on the closing Back
@@ -219,12 +226,32 @@ tests green headless (9 lib + 15 engine + 11 UI). Decisions made during M2, reco
   overlap 3/4 card height, clamped so long piles stay on screen. `slot_rect` is public for §7 tests.
 - Live acceptance (winnable via phone input, no visible lag per press) is the remaining manual step.
 
-### M3 — Persistence & stats
+### M3 — Persistence & stats ✅ (landed + live-accepted 2026-12-26)
 `saves.rs`: save on every `CLOSED_*`, resume on open, "new game" action (BACK twice? — decide in
 M2 testing; simplest: a small title screen with New / Resume / Stats rows navigated by the same cursor
 model), stats file (games played, wins, best moves).
 **Accept:** putting the phone away mid-game and reopening resumes the exact state; stats persist
 across game restarts; save format versioned (one leading digit) so future changes can migrate.
+
+**Landed:** three units on `m3-persistence/base` — versioned save format (`f7b1fad`), persistence
+layer (`32b6917`), title screen + wiring (`f7bce4e`). 47 tests green headless (13 lib + 15 engine +
+3 saves + 16 UI); live acceptance passed (resume after put-away/reopen, stats persist across
+restarts). Decisions made during M3, recorded here so §3/§5 stay true:
+- Save format v1 = `1 <moves> <13 pile lengths> <52 cards>` (67 tokens). `decode` rejects any other
+  leading version → caller falls back to a fresh game + log (§6 risk 5 realised as designed). The
+  moves counter is part of the save, so resume is exact and best-moves stats stay truthful.
+- Title screen on every open: NEW GAME / RESUME / STATS rows; UP/DOWN wrap the rows, ACCEPT
+  activates, BACK closes the app. RESUME is pre-selected when a save file exists, NEW GAME otherwise.
+- `saves.rs` is pure file IO over a caller-supplied directory (headless-testable with temp dirs):
+  `save.txt` / `stats.txt` under `host.data_dir()`; missing or corrupt files → `None` → fresh game
+  or zeroed stats + log, never a panic. No data dir from the host → saves disabled, stats
+  session-only (logged).
+- Save is written on every `CLOSED_*` only when a board was in play — a title-only session leaves
+  no phantom save. Stats are written on every change: `played` on every fresh deal (including a
+  RESUME that found no save), `wins` + `best_moves` (minimum among wins) on the win edge.
+- Win edge (`Ui::just_won`): raised once per win transition and consumed by `lib.rs` to record the
+  win, so a win is never double-counted; resuming an already-won game shows the win screen without
+  re-recording.
 
 ### M4 — Backlog (not committed; pick later)
 Zoom settings · Draw-3 setting · card deal/move animations · sound via `host.audio().play_file` · undo ·
@@ -248,7 +275,8 @@ VISE pause-menu row · hotkey to open (must not collide with F6).
 4. **F6 / phone conflicts** — resolved by M0: phone app tiles from different mods coexist; Game-DeVIce
    stayed enabled alongside ours, no disabling needed. The F6 warning only applies to hotkeys — an M4
    hotkey, if ever added, must not collide with F6.
-5. **Save format drift** — versioned from M3; decode returns `None` on mismatch → fresh game, log it.
+5. ~~**Save format drift**~~ — resolved in M3: format v1 carries a leading version digit; decode
+   returns `None` on mismatch → fresh game, logged.
 6. ~~**Suit glyphs**~~ — resolved in M2: ♠♥♦♣ 5×7 bitmaps added to `font.rs` (+ two unit tests).
 7. **Script-thread IO** — save-on-close writes on the title's thread; fine at ~200 B. If the game ever
    hiccups on close, move to a write-behind thread (Game-DeVIce's `cable`/`keeper` patterns show how).

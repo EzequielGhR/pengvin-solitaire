@@ -47,6 +47,27 @@ pub fn pile_order() -> [Pile; 13] {
     p
 }
 
+/// Which screen the app is showing (M3, PLAN.md §5). The title screen is the entry point
+/// on every open; `Board` is the Klondike game; `Stats` is the stats sheet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Title,
+    Board,
+    Stats,
+}
+
+/// What the title screen's ACCEPT selected (M3). `lib.rs` performs the IO (fresh deal or
+/// resume from the save file) and flips `Ui` to `Mode::Board`; the STATS row needs no IO,
+/// so `ui.rs` handles that switch itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TitleChoice {
+    NewGame,
+    Resume,
+}
+
+/// The title screen's rows, top to bottom. `title_sel` indexes this.
+pub const TITLE_ROWS: [&str; 3] = ["NEW GAME", "RESUME", "STATS"];
+
 /// Cursor state: which pile, and which card/position within it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cursor {
@@ -83,6 +104,19 @@ pub struct Ui {
     /// Source pile + index of the run currently carried, if any.
     pub carrying: Option<(Pile, usize)>,
     pub won: bool,
+    /// M3: which screen is showing (title → board, title → stats).
+    pub mode: Mode,
+    /// M3: which title row is selected (indexes `TITLE_ROWS`).
+    pub title_sel: usize,
+    /// M3: set by the title screen's ACCEPT on NEW GAME/RESUME; `lib.rs` consumes it
+    /// (fresh deal or resume) and flips `mode` to `Board`.
+    pub choice: Option<TitleChoice>,
+    /// M3: win edge — set once when the board freezes on a win; `lib.rs` consumes it to
+    /// record the win in `stats` (so a win is never double-counted).
+    pub just_won: bool,
+    /// M3 stats (games played, wins, best moves). Owned here so the stats screen can
+    /// render it; `lib.rs` drives the mutations and persists after each change.
+    pub stats: crate::saves::Stats,
 }
 
 impl Ui {
@@ -95,12 +129,60 @@ impl Ui {
             },
             carrying: None,
             won: false,
+            mode: Mode::Board,
+            title_sel: 0,
+            choice: None,
+            just_won: false,
+            stats: crate::saves::Stats::default(),
         }
     }
 
-    /// One `PRESS_*` code. Returns whether the app used it: a `PRESS_BACK` with nothing carried
-    /// returns false so the phone closes the app (PLAN.md §3). Everything else is consumed.
+    /// One `PRESS_*` code, dispatched by the current screen (M3). Returns whether the app
+    /// used it: a `PRESS_BACK` that should close the app returns false (PLAN.md §3).
     pub fn press(&mut self, press: u32) -> bool {
+        match self.mode {
+            Mode::Title => self.press_title(press),
+            Mode::Stats => self.press_stats(press),
+            Mode::Board => self.press_board(press),
+        }
+    }
+
+    /// Title screen: UP/DOWN walk the rows (UP backwards, wrapping both ways), ACCEPT
+    /// activates, BACK closes the app. LEFT/RIGHT are consumed no-ops (the list is vertical).
+    fn press_title(&mut self, press: u32) -> bool {
+        match press {
+            PRESS_UP => {
+                self.title_sel = (self.title_sel + TITLE_ROWS.len() - 1) % TITLE_ROWS.len();
+                true
+            }
+            PRESS_DOWN => {
+                self.title_sel = (self.title_sel + 1) % TITLE_ROWS.len();
+                true
+            }
+            PRESS_LEFT | PRESS_RIGHT => true,
+            PRESS_ACCEPT => {
+                match self.title_sel {
+                    0 => self.choice = Some(TitleChoice::NewGame),
+                    1 => self.choice = Some(TitleChoice::Resume),
+                    _ => self.mode = Mode::Stats, // STATS row: no IO, switch screens here
+                }
+                true
+            }
+            PRESS_BACK => false, // nothing carried on the title screen → close
+            _ => true,
+        }
+    }
+
+    /// Stats sheet: only Back gets through, and it returns to the title screen.
+    fn press_stats(&mut self, press: u32) -> bool {
+        if press == PRESS_BACK {
+            self.mode = Mode::Title;
+        }
+        true
+    }
+
+    /// Klondike board (M2 behaviour, unchanged).
+    fn press_board(&mut self, press: u32) -> bool {
         if self.won {
             // Frozen board: only Back gets through, and it closes (false).
             return press != PRESS_BACK;
@@ -138,8 +220,9 @@ impl Ui {
     }
 
     /// Mouse wheel: each notch is one stock draw (PLAN.md §3). Clamped to what exists.
+    /// Ignored off the board (title/stats screens, frozen win screen).
     pub fn wheel(&mut self, notches: i32) {
-        if self.won {
+        if self.mode != Mode::Board || self.won {
             return;
         }
         let n = notches.unsigned_abs().min((self.game.stock.len() + self.game.waste.len()) as u32) as usize;
@@ -190,6 +273,7 @@ impl Ui {
                         self.select_top(); // follow the move: cursor on the placed card(s)' pile top
                         if self.game.is_won() {
                             self.won = true;
+                            self.just_won = true; // edge: lib.rs consumes it to record the win
                         }
                     }
                     // Illegal placement: keep carrying, no state change (engine returned false).
@@ -220,24 +304,30 @@ impl Ui {
         }
     }
 
-    /// Render the board into `buf` (W*H*4 RGBA). Pure: same inputs → same pixels.
+    /// Render the current screen into `buf` (W*H*4 RGBA). Pure: same inputs → same pixels.
     pub fn render(&self, buf: &mut [u8; W * H * 4]) {
         for chunk in buf.as_chunks_mut::<4>().0.iter_mut() {
             chunk.copy_from_slice(&[24, 24, 32, 255]); // felt background
         }
-        if self.won {
-            draw_win(buf, self.game.moves);
-            return;
-        }
-        let order = pile_order();
-        let carrying = self.carrying.is_some();
-        for (slot, &pile) in order.iter().enumerate() {
-            let rect = slot_rect(slot);
-            match pile {
-                Pile::Stock => draw_stock(buf, rect, &self.game, self.cursor, carrying),
-                Pile::Waste => draw_top_card(buf, rect, self.game.waste.last(), self.cursor, pile, carrying),
-                Pile::Foundation(i) => draw_top_card(buf, rect, self.game.foundations[i].last(), self.cursor, pile, carrying),
-                Pile::Tableau(i) => draw_tableau(buf, rect, i, &self.game, self.cursor, carrying),
+        match self.mode {
+            Mode::Title => draw_title(buf, self.title_sel),
+            Mode::Stats => draw_stats(buf, &self.stats),
+            Mode::Board => {
+                if self.won {
+                    draw_win(buf, self.game.moves);
+                    return;
+                }
+                let order = pile_order();
+                let carrying = self.carrying.is_some();
+                for (slot, &pile) in order.iter().enumerate() {
+                    let rect = slot_rect(slot);
+                    match pile {
+                        Pile::Stock => draw_stock(buf, rect, &self.game, self.cursor, carrying),
+                        Pile::Waste => draw_top_card(buf, rect, self.game.waste.last(), self.cursor, pile, carrying),
+                        Pile::Foundation(i) => draw_top_card(buf, rect, self.game.foundations[i].last(), self.cursor, pile, carrying),
+                        Pile::Tableau(i) => draw_tableau(buf, rect, i, &self.game, self.cursor, carrying),
+                    }
+                }
             }
         }
     }
@@ -433,6 +523,44 @@ fn draw_tableau(buf: &mut [u8], rect: Rect, i: usize, g: &Game, cursor: Cursor, 
         // below the pile's top card.
         let h = (pile.len() - 1 - from) * step + CARD_H + 4;
         frame_t(buf, rect.x - 2, rect.y + from * step - 2, CARD_W + 4, h, 2, cursor_frame(carrying));
+    }
+}
+
+/// Title screen (M3): the app name + the row menu. The selected row gets the amber band.
+fn draw_title(buf: &mut [u8], sel: usize) {
+    const HEAD: usize = 6;
+    const ROW: usize = 3;
+    let head = "SOLITAIRE";
+    text(buf, head, (W - text_width(head, HEAD)) / 2, H / 4, HEAD, [255, 255, 255, 255]);
+    let y0 = H / 2 - 110;
+    for (i, row) in TITLE_ROWS.iter().enumerate() {
+        let w = text_width(row, ROW);
+        let y = y0 + i * 110;
+        if i == sel {
+            fill_rect(buf, (W - w) / 2 - 24, y - 12, w + 48, 7 * ROW + 24, CURSOR_BG);
+            text(buf, row, (W - w) / 2, y, ROW, INK);
+        } else {
+            text(buf, row, (W - w) / 2, y, ROW, [255, 255, 255, 255]);
+        }
+    }
+}
+
+/// Stats sheet (M3): the three counters. `best_moves == 0` means no wins yet → "-".
+fn draw_stats(buf: &mut [u8], stats: &crate::saves::Stats) {
+    const HEAD: usize = 6;
+    const ROW: usize = 3;
+    let head = "STATS";
+    text(buf, head, (W - text_width(head, HEAD)) / 2, H / 4, HEAD, [255, 255, 255, 255]);
+    let best = if stats.best_moves == 0 { "-".to_string() } else { stats.best_moves.to_string() };
+    let rows = [
+        format!("GAMES PLAYED {}", stats.played),
+        format!("WINS {}", stats.wins),
+        format!("BEST MOVES {best}"),
+    ];
+    let y0 = H / 2 - 110;
+    for (i, row) in rows.iter().enumerate() {
+        let w = text_width(row, ROW);
+        text(buf, row, (W - w) / 2, y0 + i * 110, ROW, [255, 255, 255, 255]);
     }
 }
 
