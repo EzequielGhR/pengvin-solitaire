@@ -227,7 +227,7 @@ model), stats file (games played, wins, best moves).
 across game restarts; save format versioned (one leading digit) so future changes can migrate.
 
 ### M4 — Backlog (not committed; pick later)
-Draw-3 setting · card deal/move animations · sound via `host.audio().play_file` · undo ·
+Zoom settings · Draw-3 setting · card deal/move animations · sound via `host.audio().play_file` · undo ·
 hint/solver (solitaire.gg has a backtracking+propagation solver to study) · more variants
 (freecell/spider — solitaire.gg's pile-options architecture is the reference) · tile icon ·
 VISE pause-menu row · hotkey to open (must not collide with F6).

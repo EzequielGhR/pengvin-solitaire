@@ -90,3 +90,46 @@ Changes to this file go through the same review process as any other change.
   ```
 
 - After the first real PR lands, codify the drafting workflow as a skill.
+
+# Local AI Workflow & Configuration
+
+This project was planned and built by **Qwen4 35B A3B** running locally, with grounding and architectural review help from **Gemini Helium**.
+
+## Tools
+- **LM Studio** — local model serving and runtime (`llama.cpp` backend)
+- **OpenCode** — terminal coding agent connected to LM Studio via OpenAI-compatible API (`http://192.168.1.16:1234/v1`)
+
+## Hardware Specs
+- **CPU:** AMD Ryzen 7 5600G
+- **GPU:** AMD Radeon RX 6800 XT (16 GB VRAM)
+- **RAM:** 64 GB Kingston Fury DDR4 (2x32 GB)
+- **Motherboard:** ECS Elitegroup A520AM4-M3D (Re-Size BAR enabled)
+- **PSU:** 750W Thermaltake modular
+- **OS:** CachyOS Linux
+
+## LM Studio Settings (`qwen/qwen4-35b-a3b`)
+- **Model File:** `Qwen4 35B A3B Q4_K_M` (MTP GGUF)
+- **Context Length:** `131072` (131K)
+- **GPU Offload:** `41` (max)
+- **Force MoE Weights onto CPU:** `19`–`21` layers (tuned for 131K headroom)
+- **MoE Expert Cache:** `1024` MiB
+- **CPU Thread Pool Size:** `8`
+- **Evaluation Batch Size:** `2048`
+- **Physical Batch Size:** `512` (drop to `256` if prefill spikes VRAM)
+- **Max Concurrent Predictions:** `1`
+- **Unified KV Cache:** `ON`
+- **Context Checkpoints:** `32` (`64` recommended at 131K)
+- **Offload KV Cache to GPU Memory:** `ON`
+- **Try `mmap()`:** `ON`
+- **On-Demand Tensor Loading:** `Auto`
+- **Number of Experts:** `8`
+- **Speculative Decoding:** `Off`
+- **Flash Attention:** `ON`
+- **K / V Cache Quantization Type:** `Q8_0`
+- **Preserve Thinking:** `Enabled`
+
+## Expected Performance
+- **VRAM Usage:** ~`14.9` / `16 GB`
+- **Prompt Processing (Cold Prefill):** ~`280–297` tokens/sec
+- **Prompt Processing (Cached Prefix, ~98% hit):** ~`247` tokens/sec (~2s per turn)
+- **Token Generation (`tg`):** ~`21–24` tokens/sec (steady past 24K active context, zero graph reallocations)
