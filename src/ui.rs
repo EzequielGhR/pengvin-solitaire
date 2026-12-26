@@ -1,0 +1,445 @@
+//! Pure presentation + input layer (PLAN.md §3): cursor state machine, press mapping, and the
+//! 512x1024 software renderer. Headless-testable (`tests/ui.rs`): the only pengvin_mod use is the
+//! `PRESS_*` constants — plain u32s, no Host/FFI at runtime — so `cargo test` needs no game.
+//!
+//! Cursor model (M2): LEFT/RIGHT walks one wrap-around sequence of all 13 piles — stock, waste,
+//! foundations 0..3, tableau 0..6 — so row changes are just wraps (F3 → T0, T6 → stock).
+//! UP/DOWN moves the selection within a pile (tableau: which card; top-row piles: a single slot).
+//!
+//! TODO(future iteration, deferred from M2): make UP/DOWN also change rows when the cursor is on
+//! a top-row pile (down → first tableau pile below it) and on a tableau top card (up → the upper
+//! row). LEFT/RIGHT wrapping already reaches every pile; this is pure nicety.
+
+use crate::font;
+use crate::game::{Card, Game, Pile};
+use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
+
+/// Screen geometry (PLAN.md §3): top row = stock, waste, 4 foundations; below = 7 tableau
+/// columns. Cards are 64x96 with an 8px gutter; the top row is centred, the tableau row spans
+/// the width.
+pub const W: usize = 512;
+pub const H: usize = 1024;
+pub const CARD_W: usize = 64;
+pub const CARD_H: usize = 96;
+const GUTTER: usize = 8;
+const TOP_Y: usize = 24;
+const ROW_GAP: usize = 40;
+
+/// Where a pile sits on screen. `x` is the left edge; `y` is the top edge of the pile's first
+/// card slot. Tableau piles stack downward with `CARD_H * 3 / 4` overlap per card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: usize,
+    pub y: usize,
+}
+
+/// The 13 piles in cursor order: stock, waste, foundations 0..3, tableau 0..6.
+pub fn pile_order() -> [Pile; 13] {
+    let mut p = [Pile::Stock; 13];
+    p[0] = Pile::Stock;
+    p[1] = Pile::Waste;
+    for i in 0..4 {
+        p[2 + i] = Pile::Foundation(i);
+    }
+    for i in 0..7 {
+        p[6 + i] = Pile::Tableau(i);
+    }
+    p
+}
+
+/// Cursor state: which pile, and which card/position within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub pile: Pile,
+    pub idx: usize,
+}
+
+impl Cursor {
+    /// How many selectable positions the pile has (tableau: card count, min 1 so empty piles
+    /// still have a slot; everything else: 1).
+    pub fn positions(&self, g: &Game) -> usize {
+        match self.pile {
+            Pile::Tableau(i) if i < 7 => g.tableau[i].len().max(1),
+            _ => 1,
+        }
+    }
+
+    /// Index of `pile` in the cursor order; None for out-of-range tableau/foundation indices.
+    fn order_index(pile: Pile) -> Option<usize> {
+        match pile {
+            Pile::Stock => Some(0),
+            Pile::Waste => Some(1),
+            Pile::Foundation(i) if i < 4 => Some(2 + i),
+            Pile::Tableau(i) if i < 7 => Some(6 + i),
+            _ => None,
+        }
+    }
+}
+
+/// The whole app state the input layer owns: game, cursor, and the carry (picked-up run).
+pub struct Ui {
+    pub game: Game,
+    pub cursor: Cursor,
+    /// Source pile + index of the run currently carried, if any.
+    pub carrying: Option<(Pile, usize)>,
+    pub won: bool,
+}
+
+impl Ui {
+    pub fn new(seed: u64) -> Self {
+        Ui {
+            game: Game::new(seed),
+            cursor: Cursor {
+                pile: Pile::Stock,
+                idx: 0,
+            },
+            carrying: None,
+            won: false,
+        }
+    }
+
+    /// One `PRESS_*` code. Returns whether the app used it: a `PRESS_BACK` with nothing carried
+    /// returns false so the phone closes the app (PLAN.md §3). Everything else is consumed.
+    pub fn press(&mut self, press: u32) -> bool {
+        if self.won {
+            // Frozen board: only Back gets through, and it closes (false).
+            return press != PRESS_BACK;
+        }
+        match press {
+            PRESS_LEFT => {
+                self.move_cursor(-1);
+                true
+            }
+            PRESS_RIGHT => {
+                self.move_cursor(1);
+                true
+            }
+            PRESS_UP => {
+                self.move_within(-1);
+                true
+            }
+            PRESS_DOWN => {
+                self.move_within(1);
+                true
+            }
+            PRESS_ACCEPT => {
+                self.accept();
+                true
+            }
+            PRESS_BACK => {
+                if self.carrying.take().is_some() {
+                    true // carry cancelled; app stays open
+                } else {
+                    false // nothing carried → default close behaviour
+                }
+            }
+            _ => true, // FIRST/SECOND/wheel-adjacent codes: unused in MVP (PLAN.md §3)
+        }
+    }
+
+    /// Mouse wheel: each notch is one stock draw (PLAN.md §3). Clamped to what exists.
+    pub fn wheel(&mut self, notches: i32) {
+        if self.won {
+            return;
+        }
+        let n = notches.unsigned_abs().min((self.game.stock.len() + self.game.waste.len()) as u32) as usize;
+        for _ in 0..n {
+            if !self.game.draw() {
+                break;
+            }
+        }
+    }
+
+    fn move_cursor(&mut self, dir: isize) {
+        let order = pile_order();
+        let Some(cur) = Cursor::order_index(self.cursor.pile) else {
+            self.cursor.pile = Pile::Stock;
+            return;
+        };
+        let next = (cur as isize + dir).rem_euclid(order.len() as isize) as usize;
+        self.cursor.pile = order[next];
+        self.select_top(); // arriving on a pile selects its top card (or its only slot)
+    }
+
+    /// Point the cursor at the top of the current pile: the last card of a tableau pile,
+    /// or slot 0 for the single-slot piles. A tableau pile always has >= 1 position.
+    fn select_top(&mut self) {
+        self.cursor.idx = self.cursor.positions(&self.game) - 1;
+    }
+
+    fn move_within(&mut self, dir: isize) {
+        let n = self.cursor.positions(&self.game) as isize;
+        let next = (self.cursor.idx as isize + dir).rem_euclid(n) as usize;
+        self.cursor.idx = next;
+    }
+
+    /// ACCEPT: on the stock, draw; with a carry, try to place; otherwise pick up what the
+    /// cursor points at.
+    fn accept(&mut self) {
+        match self.cursor.pile {
+            Pile::Stock => {
+                self.game.draw();
+            }
+            _ => match self.carrying {
+                None => self.lift(),
+                Some((from, from_idx)) => {
+                    if from == self.cursor.pile {
+                        self.carrying = None; // accept on the source pile cancels the carry
+                    } else if self.game.move_run(from, from_idx, self.cursor.pile) {
+                        self.carrying = None;
+                        self.select_top(); // follow the move: cursor on the placed card(s)' pile top
+                        if self.game.is_won() {
+                            self.won = true;
+                        }
+                    }
+                    // Illegal placement: keep carrying, no state change (engine returned false).
+                }
+            },
+        }
+    }
+
+    /// Pick up whatever the cursor is on: a validated run from a tableau pile, or the single
+    /// top card of the waste / a foundation.
+    fn lift(&mut self) {
+        match self.cursor.pile {
+            Pile::Tableau(i) if i < 7 => {
+                let from = self.cursor.idx.min(self.game.tableau[i].len().saturating_sub(1));
+                if self.game.can_lift(i, from) {
+                    self.carrying = Some((self.cursor.pile, from));
+                }
+            }
+            Pile::Waste => {
+                if !self.game.waste.is_empty() {
+                    self.carrying = Some((Pile::Waste, 0));
+                }
+            }
+            Pile::Foundation(i) if i < 4 && !self.game.foundations[i].is_empty() => {
+                self.carrying = Some((self.cursor.pile, 0));
+            }
+            _ => {} // Stock (it draws, never lifts) or an out-of-range index: nothing to lift.
+        }
+    }
+
+    /// Render the board into `buf` (W*H*4 RGBA). Pure: same inputs → same pixels.
+    pub fn render(&self, buf: &mut [u8; W * H * 4]) {
+        for chunk in buf.as_chunks_mut::<4>().0.iter_mut() {
+            chunk.copy_from_slice(&[24, 24, 32, 255]); // felt background
+        }
+        if self.won {
+            draw_win(buf, self.game.moves);
+            return;
+        }
+        let order = pile_order();
+        let carrying = self.carrying.is_some();
+        for (slot, &pile) in order.iter().enumerate() {
+            let rect = slot_rect(slot);
+            match pile {
+                Pile::Stock => draw_stock(buf, rect, &self.game, self.cursor, carrying),
+                Pile::Waste => draw_top_card(buf, rect, self.game.waste.last(), self.cursor, pile, carrying),
+                Pile::Foundation(i) => draw_top_card(buf, rect, self.game.foundations[i].last(), self.cursor, pile, carrying),
+                Pile::Tableau(i) => draw_tableau(buf, rect, i, &self.game, self.cursor, carrying),
+            }
+        }
+    }
+}
+
+/// Left edge/top of cursor slot `slot` (0..10, the `pile_order` position): slots 0..5 are the
+/// centred 6-pile top row, 6..12 the 7-column tableau row. Public so `tests/ui.rs` can check
+/// the layout math (PLAN.md §7).
+pub fn slot_rect(slot: usize) -> Rect {
+    if slot >= 6 {
+        // 7 columns: 7*64 + 6*8 = 496, centred in 512 → 8px margins.
+        Rect {
+            x: 8 + (slot - 6) * (CARD_W + GUTTER),
+            y: TOP_Y + CARD_H + ROW_GAP,
+        }
+    } else {
+        // Top row: 6 slots of 64 + 5 gutters of 8 = 424, centred → 44px margins.
+        Rect {
+            x: 44 + slot * (CARD_W + GUTTER),
+            y: TOP_Y,
+        }
+    }
+}
+
+// --- painting ----------------------------------------------------------------------------
+
+const INK: [u8; 4] = [32, 32, 40, 255];
+const CARD_BG: [u8; 4] = [248, 248, 240, 255];
+const CARD_BACK: [u8; 4] = [64, 96, 160, 255];
+const RED: [u8; 4] = [200, 40, 40, 255];
+const BLACK: [u8; 4] = [32, 32, 40, 255];
+
+/// Cursor colours: vivid amber while browsing, blue while a run is in hand, so the carry state
+/// is unmistakable at a glance. Frames are drawn 2px thick (`frame_t`) for visibility.
+const CURSOR_FRAME: [u8; 4] = [255, 170, 0, 255];
+const CURSOR_FRAME_CARRY: [u8; 4] = [90, 150, 255, 255];
+const CURSOR_BG: [u8; 4] = [255, 214, 92, 255];
+const CURSOR_BG_CARRY: [u8; 4] = [170, 200, 255, 255];
+
+fn cursor_frame(carrying: bool) -> [u8; 4] {
+    if carrying {
+        CURSOR_FRAME_CARRY
+    } else {
+        CURSOR_FRAME
+    }
+}
+
+fn cursor_bg(carrying: bool) -> [u8; 4] {
+    if carrying {
+        CURSOR_BG_CARRY
+    } else {
+        CURSOR_BG
+    }
+}
+
+fn put(buf: &mut [u8], x: usize, y: usize, rgba: [u8; 4]) {
+    if x >= W || y >= H {
+        return;
+    }
+    let i = (y * W + x) * 4;
+    buf[i..i + 4].copy_from_slice(&rgba);
+}
+
+fn fill_rect(buf: &mut [u8], x: usize, y: usize, w: usize, h: usize, rgba: [u8; 4]) {
+    for dy in 0..h {
+        for dx in 0..w {
+            put(buf, x + dx, y + dy, rgba);
+        }
+    }
+}
+
+fn frame(buf: &mut [u8], x: usize, y: usize, w: usize, h: usize, rgba: [u8; 4]) {
+    for dx in 0..w {
+        put(buf, x + dx, y, rgba);
+        put(buf, x + dx, y + h - 1, rgba);
+    }
+    for dy in 0..h {
+        put(buf, x, y + dy, rgba);
+        put(buf, x + w - 1, y + dy, rgba);
+    }
+}
+
+/// A `t`-pixel-thick border band: nested 1px frames stepping inward.
+fn frame_t(buf: &mut [u8], x: usize, y: usize, w: usize, h: usize, t: usize, rgba: [u8; 4]) {
+    for i in 0..t {
+        frame(buf, x + i, y + i, w.saturating_sub(2 * i), h.saturating_sub(2 * i), rgba);
+    }
+}
+
+/// 5x7 dot font, `scale` per dot, one glyph per char (same shape as lib.rs's M0 helper).
+fn text(buf: &mut [u8], s: &str, x: usize, y: usize, scale: usize, rgba: [u8; 4]) {
+    let mut cx = x;
+    for c in s.chars() {
+        for (row, bits) in font::glyph(c).into_iter().enumerate() {
+            for col in 0..5 {
+                if (bits >> (4 - col)) & 1 != 0 {
+                    fill_rect(buf, cx + col * scale, y + row * scale, scale, scale, rgba);
+                }
+            }
+        }
+        cx += 6 * scale;
+    }
+}
+
+/// Pixel width of `text` at `scale`: each glyph is 5*scale wide plus a scale gap, minus the
+/// trailing gap (same metric as lib.rs's M0 `draw_text`).
+fn text_width(s: &str, scale: usize) -> usize {
+    (s.chars().count() * 6 * scale).saturating_sub(scale)
+}
+
+/// A face-up card: background, rank + suit in the corners, big suit in the middle.
+fn draw_card(buf: &mut [u8], x: usize, y: usize, card: Option<Card>, highlighted: bool, carrying: bool) {
+    match card {
+        None => frame(buf, x, y, CARD_W, CARD_H, [96, 96, 110, 255]),
+        Some(c) => {
+            fill_rect(buf, x, y, CARD_W, CARD_H, if highlighted { cursor_bg(carrying) } else { CARD_BG });
+            if highlighted {
+                frame_t(buf, x, y, CARD_W, CARD_H, 2, cursor_frame(carrying));
+            } else {
+                frame(buf, x, y, CARD_W, CARD_H, INK);
+            }
+            let ink = if c.is_red() { RED } else { BLACK };
+            let rank = RANKS[c.rank() as usize];
+            text(buf, rank, x + 4, y + 4, 2, ink);
+            let suit = SUITS[c.suit() as usize];
+            text(buf, suit, x + 4, y + CARD_H - 4 - 14, 2, ink);
+            text(buf, suit, x + CARD_W / 2 - 5, y + CARD_H / 2 - 7, 2, ink);
+        }
+    }
+}
+
+const RANKS: [&str; 13] = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+const SUITS: [&str; 4] = ["\u{2660}", "\u{2665}", "\u{2666}", "\u{2663}"];
+
+fn is_cursor(cursor: &Cursor, pile: Pile) -> bool {
+    cursor.pile == pile
+}
+
+fn draw_stock(buf: &mut [u8], rect: Rect, g: &Game, cursor: Cursor, carrying: bool) {
+    let highlighted = is_cursor(&cursor, Pile::Stock);
+    if g.stock.is_empty() {
+        frame(buf, rect.x, rect.y, CARD_W, CARD_H, [96, 96, 110, 255]);
+        if highlighted {
+            frame_t(buf, rect.x - 2, rect.y - 2, CARD_W + 4, CARD_H + 4, 2, cursor_frame(carrying));
+        }
+        return;
+    }
+    // Face-down stock: the back, never the card's identity.
+    fill_rect(buf, rect.x + 2, rect.y + 2, CARD_W - 4, CARD_H - 4, CARD_BACK);
+    frame(buf, rect.x + 2, rect.y + 2, CARD_W - 4, CARD_H - 4, INK);
+    if highlighted {
+        frame_t(buf, rect.x - 2, rect.y - 2, CARD_W + 4, CARD_H + 4, 2, cursor_frame(carrying));
+    }
+}
+
+fn draw_top_card(buf: &mut [u8], rect: Rect, top: Option<&Card>, cursor: Cursor, pile: Pile, carrying: bool) {
+    draw_card(buf, rect.x, rect.y, top.copied(), is_cursor(&cursor, pile), carrying);
+    if is_cursor(&cursor, pile) {
+        frame_t(buf, rect.x - 2, rect.y - 2, CARD_W + 4, CARD_H + 4, 2, cursor_frame(carrying));
+    }
+}
+
+fn draw_tableau(buf: &mut [u8], rect: Rect, i: usize, g: &Game, cursor: Cursor, carrying: bool) {
+    let pile = &g.tableau[i];
+    if pile.is_empty() {
+        frame(buf, rect.x, rect.y, CARD_W, CARD_H, [96, 96, 110, 255]);
+        if is_cursor(&cursor, Pile::Tableau(i)) {
+            frame_t(buf, rect.x - 2, rect.y - 2, CARD_W + 4, CARD_H + 4, 2, cursor_frame(carrying));
+        }
+        return;
+    }
+    // Overlap each card by 3/4, compressed so even a long pile stays on screen: a Klondike
+    // pile holds at most 13 ranks (strictly descending), but `decode` accepts any valid
+    // card set, so clamp defensively.
+    let step = if pile.len() > 1 {
+        ((H - rect.y - CARD_H) / (pile.len() - 1)).clamp(16, CARD_H * 3 / 4)
+    } else {
+        CARD_H * 3 / 4
+    };
+    // The selectable run: from the cursor's position up to the pile's top. The whole run is
+    // tinted + framed, so the selection is obvious even mid-pile.
+    let from = if is_cursor(&cursor, Pile::Tableau(i)) {
+        cursor.idx.min(pile.len() - 1)
+    } else {
+        pile.len() // sentinel: nothing selected
+    };
+    for (n, &card) in pile.iter().enumerate() {
+        let y = rect.y + n * step;
+        draw_card(buf, rect.x, y, Some(card), n >= from, carrying);
+    }
+    if from < pile.len() {
+        // Exactly around the visible run: top edge above the first selected card, bottom edge
+        // below the pile's top card.
+        let h = (pile.len() - 1 - from) * step + CARD_H + 4;
+        frame_t(buf, rect.x - 2, rect.y + from * step - 2, CARD_W + 4, h, 2, cursor_frame(carrying));
+    }
+}
+
+fn draw_win(buf: &mut [u8], moves: u32) {
+    const SCALE: usize = 8;
+    let t1 = "YOU WIN";
+    let t2 = format!("MOVES {moves}");
+    text(buf, t1, (W - text_width(t1, SCALE)) / 2, H / 2 - 8 * SCALE, SCALE, [255, 255, 255, 255]);
+    text(buf, &t2, (W - text_width(&t2, 4)) / 2, H / 2 + 2 * SCALE, 4, [255, 255, 255, 255]);
+}
