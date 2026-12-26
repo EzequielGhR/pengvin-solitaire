@@ -4,11 +4,14 @@ Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car 
 Written in Rust as a native PengVIn mod (ABI 1.7), depending on the `pengvin-mod` crate
 copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout ideas only, no code copied.
 
-**Status:** planning complete, awaiting implementation (switch agents to begin).
+**Status:** M0 landed (2026-12-25); M1 (pure Klondike engine) is next.
 
 **Revision history:**
 - Rev 1: initial formalization.
 - Rev 2: first-pass review — `crate-type = ["cdylib", "rlib"]` (cdylib-only breaks `tests/*.rs`, verified), `App::chosen()` noted in the wiring contract, pointer-input and license nuances clarified.
+- Rev 3: M0 complete and live-verified — skeleton, vendored crate, test-pattern tile. Phone app
+  tiles from different mods coexist (no F6/phone conflict; §6.4 resolved); `["cdylib", "rlib"]`
+  confirmed (`cargo test` links the rlib, 4 tests green); `App::chosen()` settled as a no-op.
 
 ## 0. Reference files (full paths — check them directly, do not assume location)
 
@@ -39,7 +42,7 @@ copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout 
 | Rendering | Software raster into a 512×1024 RGBA buffer, painted via `host.phone().paint` only when state changes | Screen is fixed size; no GPU work needed. Same pattern as Game-DeVIce's `glass.rs` (`compose` returns `Option` — paint only on change). |
 | Game logic | Pure module `src/game.rs`, zero pengvin imports, seeded RNG, fully unit-testable headless | Rules are the risky part; isolate them so tests run without the game process (mirrors Game-DeVIce's `tests/`). |
 | Persistence | Plain text files in `host.data_dir()`: one save file (game state) + one stats file | No serde dependency needed for MVP; format is 52 card indices + a few counters. |
-| Placement | Standalone mod folder `pengvin-solitaire`, own tile on the phone home screen | User's choice. **Do not bind F6** (Game-DeVIce uses it; SWAP-THE-PHONE.md warns both mods conflict on F6 and the phone). Open the app via its tile only in MVP. |
+| Placement | Standalone mod folder `pengvin-solitaire`, own tile on the phone home screen | User's choice. **Do not bind F6** (Game-DeVIce uses it; only matters if we ever add a hotkey, M4). M0 verified that app tiles from different mods coexist — Game-DeVIce stayed enabled alongside ours. Open the app via its tile only in MVP. |
 | Plan location | This file becomes `PLAN.md` at repo root as first implementation step | |
 
 ## 2. Repo layout
@@ -113,7 +116,7 @@ pub fn render(game: &Game, cursor: &Cursor, won: bool, buf: &mut [u8; 512 * 1024
 - `NativeMod::init`: build `Game`, register one `Listing { key: "solitaire", name: "Solitaire", .. }`
   via `host.phone().add`; store app id in an `AtomicU32` (same shape as SWAP-THE-PHONE.md Part 1).
 - `App::chosen()`: fires when the player chooses the tile — before `opened`, and also while the app is
-  locked. MVP: no-op (or mirror `opened`); decide during M0 testing.
+  locked. Decided in M0: leave it as the default no-op; the tile opens and works without it.
 - `App::press(press, again) -> bool`: map presses to game actions, mutate state, set `dirty` flag.
   **Must return at once** (phone.rs: callbacks are on the title's script thread) — no rendering, no IO here.
 - `NativeMod::tick(frame, dt, player_ready)`: if `dirty` (or animation timer), render into the buffer and
@@ -145,14 +148,14 @@ pub fn render(game: &Game, cursor: &Cursor, won: bool, buf: &mut [u8; 512 * 1024
 
 ## 5. Milestones (with acceptance criteria)
 
-### M0 — Skeleton & tile
+### M0 — Skeleton & tile ✅ (done 2026-12-25)
 Cargo project per Section 2; copy `crates/pengvin-mod` verbatim from Game-DeVIce; `mod.toml`
 (abi 1.7); `lib.rs` with `declare_mod!`; app tile that paints a test pattern (e.g. color bars +
 "HELLO" in the dot font) and closes on Back.
 **Accept:** `cargo build --release` produces `libpengvin_solitaire.so`; installed in
 `~/.local/share/PengVIn/mods/pengvin-solitaire/`, the tile appears on the phone home screen,
-opens, paints, and Back closes it. `cargo test` green (empty suite OK). Game-DeVIce disabled during
-testing (F6 conflict).
+opens, paints, and Back closes it. `cargo test` green (empty suite OK). Game-DeVIce did not need
+disabling: M0 verified that phone app tiles from different mods coexist (§6.4).
 
 ### M1 — Pure Klondike engine
 `game.rs` + `rng.rs` + `tests/game.rs`: seeded deals, draw-1 stock with waste recycling, run
@@ -196,8 +199,9 @@ VISE pause-menu row · hotkey to open (must not collide with F6).
    abstract presses, so drag & drop is impossible through the app API. `host.input()` (pengvin-mod
    `input.rs`) does expose `pointer_pos`/`pointer_view`, but in *window* space — mapping those onto the
    phone's 512×1024 screen would be speculative; out of MVP scope either way.
-4. **F6 / phone conflicts** — Game-DeVIce must be disabled while testing (both mods want the phone).
-   Documented in README; M4 may add a distinct hotkey.
+4. **F6 / phone conflicts** — resolved by M0: phone app tiles from different mods coexist; Game-DeVIce
+   stayed enabled alongside ours, no disabling needed. The F6 warning only applies to hotkeys — an M4
+   hotkey, if ever added, must not collide with F6.
 5. **Save format drift** — versioned from M3; decode returns `None` on mismatch → fresh game, log it.
 6. **Suit glyphs** — `font.rs` is A–Z 5×7 only; ♠/♣ need small bitmap additions (trivial, M2).
 7. **Script-thread IO** — save-on-close writes on the title's thread; fine at ~200 B. If the game ever
