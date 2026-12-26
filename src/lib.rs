@@ -16,6 +16,7 @@ use pengvin_mod::{Host, LogLevel, NativeMod, declare_mod};
 mod font;
 pub mod game;
 mod rng;
+pub mod saves;
 pub mod ui;
 
 use crate::game::{Game, Pile};
