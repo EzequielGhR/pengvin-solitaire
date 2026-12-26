@@ -3,7 +3,8 @@
 
 use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
 use pengvin_solitaire::game::{Card, Game, Pile, SAVE_VERSION};
-use pengvin_solitaire::ui::{pile_order, slot_rect, Cursor, Ui, CARD_H, CARD_W, H, W};
+use pengvin_solitaire::saves::Stats;
+use pengvin_solitaire::ui::{pile_order, slot_rect, Cursor, Mode, TitleChoice, Ui, TITLE_ROWS, CARD_H, CARD_W, H, W};
 
 /// Card shorthand: suit 0 = spades, 1 = hearts, 2 = diamonds, 3 = clubs; rank 0 = Ace.
 fn c(suit: u8, rank: u8) -> Card {
@@ -37,7 +38,7 @@ fn crafted(tab: [&[Card]; 7], found: [&[Card]; 4], waste: &[Card]) -> Game {
     Game::decode(&s).expect("crafted state must decode")
 }
 
-/// Wrap a game in a `Ui` the way `Ui::new` leaves it: cursor on the stock.
+/// Wrap a game in a `Ui` the way `Ui::new` leaves it: board mode, cursor on the stock.
 fn ui_with(game: Game) -> Ui {
     Ui {
         game,
@@ -47,7 +48,19 @@ fn ui_with(game: Game) -> Ui {
         },
         carrying: None,
         won: false,
+        mode: Mode::Board,
+        title_sel: 0,
+        choice: None,
+        just_won: false,
+        stats: Stats::default(),
     }
+}
+
+/// A `Ui` sitting on the title screen (M3 entry point).
+fn ui_at_title() -> Ui {
+    let mut ui = ui_with(Game::new(42));
+    ui.mode = Mode::Title;
+    ui
 }
 
 /// Walk the cursor to `target` with RIGHT presses (the wrap reaches every pile in <= 12).
@@ -311,4 +324,103 @@ fn carrying_turns_the_cursor_blue() {
     let mut again = vec![0u8; W * H * 4];
     ui.render(again.as_mut_slice().try_into().unwrap());
     assert_eq!(idle, again);
+}
+
+// --- M3: title screen, stats screen, resume wiring seams ----------------------------------------
+
+#[test]
+fn title_screen_navigates_and_choices_route_to_lib() {
+    let mut ui = ui_at_title();
+    assert_eq!(ui.title_sel, 0);
+    assert_eq!(TITLE_ROWS[ui.title_sel], "NEW GAME");
+
+    // UP/DOWN walk the rows, wrapping both ways.
+    ui.press(PRESS_DOWN);
+    assert_eq!(ui.title_sel, 1);
+    ui.press(PRESS_DOWN);
+    assert_eq!(ui.title_sel, 2);
+    ui.press(PRESS_DOWN);
+    assert_eq!(ui.title_sel, 0, "the row list wraps");
+    ui.press(PRESS_UP);
+    assert_eq!(ui.title_sel, 2, "UP wraps backwards");
+    // LEFT/RIGHT are consumed no-ops on a vertical list.
+    let before = ui.title_sel;
+    ui.press(PRESS_LEFT);
+    ui.press(PRESS_RIGHT);
+    assert_eq!(ui.title_sel, before);
+
+    // STATS row: ACCEPT switches screens in-place (no IO); Back returns to the title.
+    ui.press(PRESS_ACCEPT);
+    assert_eq!(ui.mode, Mode::Stats);
+    assert!(ui.press(PRESS_UP), "stats screen consumes input");
+    assert_eq!(ui.mode, Mode::Stats);
+    assert!(ui.press(PRESS_BACK));
+    assert_eq!(ui.mode, Mode::Title, "Back on the stats sheet returns to the title");
+
+    // NEW GAME / RESUME rows: ACCEPT raises the choice for lib.rs to perform; the screen
+    // stays on the title until lib.rs flips the mode.
+    ui.title_sel = 0;
+    ui.press(PRESS_ACCEPT);
+    assert_eq!(ui.choice, Some(TitleChoice::NewGame));
+    assert_eq!(ui.mode, Mode::Title);
+    ui.title_sel = 1;
+    ui.press(PRESS_ACCEPT);
+    assert_eq!(ui.choice, Some(TitleChoice::Resume));
+
+    // Back on the title closes the app (nothing carried to cancel).
+    assert!(!ui.press(PRESS_BACK));
+}
+
+#[test]
+fn wheel_is_ignored_off_the_board() {
+    let mut ui = ui_at_title();
+    let stock_before = ui.game.stock.len();
+    ui.wheel(5);
+    assert_eq!(ui.game.stock.len(), stock_before, "no draws happen on the title screen");
+    assert!(ui.game.waste.is_empty());
+}
+
+#[test]
+fn win_edge_fires_once_per_transition() {
+    // Same winning sequence as the freeze test: draw the four kings, place them.
+    let mut ui = ui_with(win_fixture());
+    for target in [Pile::Foundation(3), Pile::Foundation(2), Pile::Foundation(1), Pile::Foundation(0)] {
+        goto(&mut ui, Pile::Stock);
+        ui.press(PRESS_ACCEPT); // draw
+        goto(&mut ui, Pile::Waste);
+        ui.press(PRESS_ACCEPT); // lift the king
+        goto(&mut ui, target);
+        ui.press(PRESS_ACCEPT); // place
+    }
+    assert!(ui.won);
+    assert!(ui.just_won, "the win transition raises the edge lib.rs consumes");
+    // lib.rs consumes it (mem::replace false); the frozen board never re-raises it.
+    ui.just_won = false;
+    ui.press(PRESS_ACCEPT);
+    ui.press(PRESS_DOWN);
+    assert!(!ui.just_won);
+}
+
+#[test]
+fn title_and_stats_screens_render_their_own_pictures() {
+    let mut ui = ui_at_title();
+    let mut title = vec![0u8; W * H * 4];
+    ui.render(title.as_mut_slice().try_into().unwrap());
+    assert!(title.iter().any(|&p| p != 0), "title screen paints");
+
+    // Moving the title selection repaints (the amber band moves).
+    ui.press(PRESS_DOWN);
+    let mut title2 = vec![0u8; W * H * 4];
+    ui.render(title2.as_mut_slice().try_into().unwrap());
+    assert_ne!(title, title2, "title selection repaints");
+
+    // The stats sheet is its own picture, and reflects the stats.
+    ui.stats.played = 3;
+    ui.stats.wins = 1;
+    ui.stats.best_moves = 90;
+    ui.mode = Mode::Stats;
+    let mut stats = vec![0u8; W * H * 4];
+    ui.render(stats.as_mut_slice().try_into().unwrap());
+    assert_ne!(title, stats, "stats screen differs from the title screen");
+    assert!(stats.iter().any(|&p| p != 0));
 }

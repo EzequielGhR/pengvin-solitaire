@@ -1,10 +1,12 @@
 //! Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car game's title.
 //!
-//! M2 (PLAN.md §5): the playable board — cursor-driven Klondike on the phone's screen. All
-//! `App` callbacks arrive on the title's script thread and must return at once; presses only
-//! mutate the `Ui` state behind a mutex and flip the `dirty` flag, painting happens in
-//! `NativeMod::tick` (PLAN.md §4). The mutex is the one piece of interior mutability the
-//! `&self` callbacks require (same shape as Game-DeVIce's `hand.rs`); it is never contended.
+//! M3 (PLAN.md §5): persistence — a title screen (NEW GAME / RESUME / STATS) on every open,
+//! the game saved on every `CLOSED_*` and resumed on demand, and a stats file (games played,
+//! wins, best moves) under `host.data_dir()`. All `App` callbacks arrive on the title's script
+//! thread and must return at once; presses only mutate the `Ui` state behind a mutex and flip
+//! the `dirty` flag, painting happens in `NativeMod::tick` (PLAN.md §4). The mutex is the one
+//! piece of interior mutability the `&self` callbacks require (same shape as Game-DeVIce's
+//! `hand.rs`); it is never contended.
 
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -20,9 +22,9 @@ pub mod saves;
 pub mod ui;
 
 use crate::game::{Game, Pile};
-use crate::ui::{Cursor, Ui, H, W};
+use crate::ui::{Cursor, Mode, TitleChoice, Ui, H, W};
 
-/// A nondeterministic seed for fresh deals (M2 deals on every open; M3 adds resume).
+/// A nondeterministic seed for fresh deals (M3: NEW GAME deals; RESUME restores a save).
 fn new_seed() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
 }
@@ -35,6 +37,9 @@ struct Solitaire {
     id: AtomicU32,
     dirty: AtomicBool,
     ui: Mutex<Ui>,
+    /// M3: persistence directory; empty when the host gave none (persistence then lives
+    /// for the session only — stats still accumulate in memory, saves are skipped).
+    data_dir: String,
 }
 
 impl Solitaire {
@@ -53,11 +58,32 @@ impl Solitaire {
         self.with_ui(|ui| ui.render(buf.as_mut_slice().try_into().expect("screen-sized buffer")));
         self.host.phone().paint(id, &buf);
     }
-}
 
-impl App for Solitaire {
-    /// The player chose the tile: deal a fresh game (M2 has no persistence — M3 adds resume).
-    fn opened(&self) {
+    // --- M3 persistence ---------------------------------------------------------------
+
+    /// Write the stats to disk. No-op (stats stay in memory) when the host gave no data dir.
+    fn persist_stats(&self) {
+        if self.data_dir.is_empty() {
+            return;
+        }
+        let stats = self.with_ui(|ui| ui.stats); // Stats is Copy
+        if let Err(e) = saves::save_stats(&self.data_dir, &stats) {
+            self.host.log(LogLevel::Warn, &format!("solitaire: stats write failed: {e}"));
+        }
+    }
+
+    /// Title-screen ACCEPT (M3): perform the IO the choice implies — deal fresh or resume —
+    /// then hand the board back to the player.
+    fn consume_title_choice(&self) {
+        let choice = self.with_ui(|ui| ui.choice.take());
+        match choice {
+            Some(TitleChoice::NewGame) => self.deal_new(),
+            Some(TitleChoice::Resume) => self.resume(),
+            None => {} // STATS row: ui.rs switched screens already; nothing to do
+        }
+    }
+
+    fn deal_new(&self) {
         self.with_ui(|ui| {
             ui.game = Game::new(new_seed());
             ui.cursor = Cursor {
@@ -66,9 +92,76 @@ impl App for Solitaire {
             };
             ui.carrying = None;
             ui.won = false;
+            ui.just_won = false;
+            ui.mode = Mode::Board;
+            ui.stats.note_game();
+        });
+        self.persist_stats();
+        self.host.log(LogLevel::Info, "solitaire: new game dealt");
+    }
+
+    /// RESUME: load the save file; missing, corrupt, or a version this build doesn't know
+    /// falls back to a fresh deal (PLAN.md §6 risk 5), logged.
+    fn resume(&self) {
+        let loaded = if self.data_dir.is_empty() {
+            None
+        } else {
+            saves::load_game(&self.data_dir)
+        };
+        match loaded {
+            Some(g) => {
+                let won = g.is_won();
+                self.with_ui(|ui| {
+                    ui.game = g;
+                    ui.cursor = Cursor {
+                        pile: Pile::Stock,
+                        idx: 0,
+                    };
+                    ui.carrying = None;
+                    ui.won = won; // resuming a finished game shows the win screen; no re-record
+                    ui.just_won = false;
+                    ui.mode = Mode::Board;
+                });
+                self.host.log(LogLevel::Info, "solitaire: resumed from save");
+            }
+            None => {
+                self.host.log(LogLevel::Warn, "solitaire: no usable save, dealing fresh");
+                self.deal_new();
+            }
+        }
+    }
+
+    /// Win edge (M3): record the win once per transition (`Ui::just_won`), persist stats.
+    fn consume_win(&self) {
+        let hit = self.with_ui(|ui| {
+            if ui.just_won {
+                ui.just_won = false;
+                ui.stats.note_win(ui.game.moves);
+                true
+            } else {
+                false
+            }
+        });
+        if hit {
+            self.persist_stats();
+            self.host.log(LogLevel::Info, "solitaire: win recorded");
+        }
+    }
+}
+
+impl App for Solitaire {
+    /// The player chose the tile (M3): the title screen is the entry point. RESUME is
+    /// pre-selected when a save file exists, NEW GAME otherwise.
+    fn opened(&self) {
+        let save_exists = !self.data_dir.is_empty() && std::path::Path::new(&self.data_dir).join(saves::SAVE_FILE).exists();
+        self.with_ui(|ui| {
+            ui.mode = Mode::Title;
+            ui.title_sel = if save_exists { 1 } else { 0 }; // TITLE_ROWS: 0 = NEW GAME, 1 = RESUME
+            ui.choice = None;
+            ui.just_won = false;
         });
         self.dirty.store(true, Ordering::Relaxed);
-        self.host.log(LogLevel::Info, "solitaire: opened, fresh deal");
+        self.host.log(LogLevel::Info, &format!("solitaire: opened, title screen (save: {save_exists})"));
     }
 
     /// Map the press to a game action (PLAN.md §3). Returns whether the app used it: a Back
@@ -77,20 +170,34 @@ impl App for Solitaire {
         let used = self.with_ui(|ui| ui.press(press));
         if used {
             self.dirty.store(true, Ordering::Relaxed);
+            self.consume_title_choice();
+            self.consume_win();
         }
         used
     }
 
-    /// Mouse wheel: one notch = one stock draw (PLAN.md §3).
+    /// Mouse wheel: one notch = one stock draw (PLAN.md §3). Ignored off the board.
     fn wheel(&self, notches: i32) {
         self.with_ui(|ui| ui.wheel(notches));
         self.dirty.store(true, Ordering::Relaxed);
     }
 
-    /// M2: nothing to persist yet (M3 saves here); just stop repainting.
+    /// M3: save on every `CLOSED_*` — but only when a game was actually in play, so a
+    /// title-screen-only session leaves no phantom save behind.
     fn closed(&self, why: u32) {
+        let saved = self.with_ui(|ui| {
+            if ui.mode == Mode::Board && !self.data_dir.is_empty() {
+                Some(saves::save_game(&self.data_dir, &ui.game))
+            } else {
+                None
+            }
+        });
+        match saved {
+            Some(Ok(())) => self.host.log(LogLevel::Info, &format!("solitaire: closed ({why}), game saved")),
+            Some(Err(e)) => self.host.log(LogLevel::Warn, &format!("solitaire: closed ({why}), save failed: {e}")),
+            None => self.host.log(LogLevel::Info, &format!("solitaire: closed ({why})")),
+        }
         self.dirty.store(false, Ordering::Relaxed);
-        self.host.log(LogLevel::Info, &format!("solitaire: closed ({why})"));
     }
 }
 
@@ -100,11 +207,16 @@ struct PengvinSolitaire {
 
 impl NativeMod for PengvinSolitaire {
     fn init(host: Host) -> Result<Self, String> {
+        let data_dir = host.data_dir().to_string();
+        if data_dir.is_empty() {
+            host.log(LogLevel::Warn, "solitaire: host gave no data dir; saves disabled, stats session-only");
+        }
         let solitaire = Arc::new(Solitaire {
             host,
             id: AtomicU32::new(0),
             dirty: AtomicBool::new(false),
             ui: Mutex::new(Ui::new(new_seed())),
+            data_dir,
         });
         let tile = Listing {
             key: "solitaire",
