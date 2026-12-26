@@ -4,7 +4,7 @@ Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car 
 Written in Rust as a native PengVIn mod (ABI 1.7), depending on the `pengvin-mod` crate
 copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout ideas only, no code copied.
 
-**Status:** M0 landed (2026-12-25); M1 (pure Klondike engine) is next.
+**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 (playable on phone) is next.
 
 **Revision history:**
 - Rev 1: initial formalization.
@@ -12,6 +12,9 @@ copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout 
 - Rev 3: M0 complete and live-verified — skeleton, vendored crate, test-pattern tile. Phone app
   tiles from different mods coexist (no F6/phone conflict; §6.4 resolved); `["cdylib", "rlib"]`
   confirmed (`cargo test` links the rlib, 4 tests green); `App::chosen()` settled as a no-op.
+- Rev 4: M1 complete — pure Klondike engine (`game.rs`) + seeded RNG (`rng.rs`) + 15 integration
+  tests, all green headless (no game process). Save format settled as whitespace-separated tokens
+  (13 pile lengths + 52 card indices); `moves` counter and waste-recycling order fixed. See §5 M1.
 
 ## 0. Reference files (full paths — check them directly, do not assume location)
 
@@ -93,9 +96,9 @@ impl Game {
     pub fn draw(&mut self) -> bool;                    // stock→waste; empty stock recycles waste (unlimited redeals)
     pub fn can_lift(&self, pile: usize, from: usize) -> bool;   // face-up run, descending alternating colors
     pub fn can_place(&self, card: Card, pile: Pile) -> bool;    // tableau: descending, opposite color; empty: King only; foundation: same suit A→K
-    pub fn move_run(&mut self, from: Pile, from_idx: usize, to: Pile) -> bool; // validates + applies; auto-flips exposed card
+    pub fn move_run(&mut self, from: Pile, from_idx: usize, to: Pile) -> bool; // validates + applies; destination-driven: Foundation takes the source's top card (from_idx ignored), Tableau takes the run p[from_idx..]
     pub fn is_won(&self) -> bool;                      // all 52 on foundations
-    pub fn encode(&self) -> String; pub fn decode(&str) -> Option<Self>; // save format: whitespace-separated 0..51
+    pub fn encode(&self) -> String; pub fn decode(&str) -> Option<Self>; // save format: 65 whitespace-separated tokens — 13 pile lengths (stock, waste, 7 tableau, 4 foundations) then the 52 card indices; unversioned until M3; decode is strict and sets seed 0
 }
 pub enum Pile { Stock, Waste, Tableau(usize), Foundation(usize) }
 ```
@@ -157,7 +160,7 @@ Cargo project per Section 2; copy `crates/pengvin-mod` verbatim from Game-DeVIce
 opens, paints, and Back closes it. `cargo test` green (empty suite OK). Game-DeVIce did not need
 disabling: M0 verified that phone app tiles from different mods coexist (§6.4).
 
-### M1 — Pure Klondike engine
+### M1 — Pure Klondike engine ✅ (done 2026-12-26)
 `game.rs` + `rng.rs` + `tests/game.rs`: seeded deals, draw-1 stock with waste recycling, run
 validation (descending, alternating colors), tableau/foundation placement rules (King-only empty
 piles, A→K same suit), auto-flip of exposed cards, win detection, encode/decode.
@@ -165,6 +168,20 @@ piles, A→K same suit), auto-flip of exposed cards, win detection, encode/decod
 every legal move type; illegal moves rejected; a forced-win sequence reaches `is_won()`; encode→decode
 round-trips a mid-game state; seeded RNG reproduces deals exactly. Zero pengvin imports in `game.rs`
 (enforced by review; module compiles standalone).
+
+**Landed:** `0a2a4a3` (RNG) + `e0525d9` (engine + tests) on `m1-engine/klondike`. 24 tests green
+(5 RNG + 4 M0 pattern + 15 engine integration), headless — no game process needed. Decisions made
+during M1, recorded here so §3/§5 stay true:
+- Standard Klondike has **no face-down tableau cards** (verified against solitaire.gg's
+  `Klondike.scala`), so "auto-flip of exposed cards" above is vacuous; documented in `game.rs`.
+- Save format: **65 tokens** (13 pile lengths + 52 card indices), not 64 — `decode` validates token
+  count, lengths summing to 52, card range 0..51, and duplicates; seed is set to 0 on decode (a
+  resumed game doesn't need RNG state). Version digit still deferred to M3.
+- `move_run` is destination-driven (see §3): foundation destinations take exactly one card — the
+  top of the source, since Klondike only exposes the top card.
+- `moves` increments on a successful draw and a successful `move_run`; recycling alone doesn't.
+  Waste recycling preserves draw order: `stock.extend(waste.drain(..).rev())`.
+- Purity is enforced by a test (`game_rs_has_zero_pengvin_imports`), not just review.
 
 ### M2 — Playable on the phone
 `ui.rs` board rendering (stock, waste, foundations, 7 columns, cursor highlight), press mapping per
