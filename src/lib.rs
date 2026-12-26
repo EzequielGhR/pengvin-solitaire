@@ -11,6 +11,7 @@ use pengvin_mod::phone::{PRESS_BACK, App, Listing};
 use pengvin_mod::{Host, LogLevel, NativeMod, declare_mod};
 
 mod font;
+mod rng;
 
 /// The phone's screen: 512 x 1024 pixels, RGBA, top row first (`pengvin_mod::phone`).
 const W: usize = 512;
