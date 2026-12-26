@@ -2,7 +2,7 @@
 //! press mapping, win freeze, render smoke. All headless — no PengVIn, no game process.
 
 use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
-use pengvin_solitaire::game::{Card, Game, Pile};
+use pengvin_solitaire::game::{Card, Game, Pile, SAVE_VERSION};
 use pengvin_solitaire::ui::{pile_order, slot_rect, Cursor, Ui, CARD_H, CARD_W, H, W};
 
 /// Card shorthand: suit 0 = spades, 1 = hearts, 2 = diamonds, 3 = clubs; rank 0 = Ace.
@@ -24,7 +24,7 @@ fn crafted(tab: [&[Card]; 7], found: [&[Card]; 4], waste: &[Card]) -> Game {
         used[card.0 as usize] = true;
     }
     let stock_full: Vec<Card> = (0..52usize).filter(|i| !used[*i]).map(|i| Card(i as u8)).collect();
-    let mut s = format!("{} {}", stock_full.len(), waste.len());
+    let mut s = format!("{} 0 {} {}", SAVE_VERSION, stock_full.len(), waste.len());
     for p in tab {
         s.push_str(&format!(" {}", p.len()));
     }
@@ -213,7 +213,7 @@ fn accept_on_the_stock_never_lifts() {
 /// Near-win: every foundation holds A..Q of its suit; the four kings are the stock.
 /// `draw` pops from the back, so the draw order is K♣ K♦ K♥ K♠.
 fn win_fixture() -> Game {
-    let mut s = String::from("4 0 0 0 0 0 0 0 0 12 12 12 12"); // stock=4, foundations 12 each
+    let mut s = String::from("1 0 4 0 0 0 0 0 0 0 0 12 12 12 12"); // version, moves, stock=4, foundations 12 each
     s.push_str(" 12 25 38 51"); // K♠ K♥ K♦ K♣ (back of the stock draws first)
     for base in [0usize, 13, 26, 39] {
         for r in 0..12 {

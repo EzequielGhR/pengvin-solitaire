@@ -12,6 +12,11 @@
 
 use crate::rng::Rng;
 
+/// Save format version (PLAN.md M3): the leading digit of every save. Bump when the layout
+/// changes; `decode` rejects any other version, so a future format can migrate or fall back
+/// to a fresh game (PLAN.md §6 risk 5).
+pub const SAVE_VERSION: u32 = 1;
+
 /// One card, `0..51`. suit = c / 13, rank = c % 13 (0 = Ace .. 12 = King).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Card(pub u8);
@@ -233,11 +238,15 @@ impl Game {
         self.foundations.iter().map(Vec::len).sum::<usize>() == 52
     }
 
-    /// Save format (M1, unversioned — PLAN.md puts the leading version digit in M3):
-    /// whitespace-separated tokens — 13 pile lengths (stock, waste, tableau 0..6,
-    /// foundations 0..3) followed by the 52 card indices in the same pile order.
+    /// Save format v1 (M3): whitespace-separated tokens — a leading version digit, the move
+    /// counter, 13 pile lengths (stock, waste, tableau 0..6, foundations 0..3), then the 52
+    /// card indices in the same pile order: 67 tokens total.
     pub fn encode(&self) -> String {
-        let mut s = String::with_capacity(160);
+        let mut s = String::with_capacity(176);
+        s.push_str(&SAVE_VERSION.to_string());
+        s.push(' ');
+        s.push_str(&self.moves.to_string());
+        s.push(' ');
         s.push_str(&self.stock.len().to_string());
         s.push(' ');
         s.push_str(&self.waste.len().to_string());
@@ -256,45 +265,51 @@ impl Game {
         s
     }
 
-    /// Inverse of `encode`. Returns `None` on anything malformed: wrong token count,
-    /// lengths not summing to 52, card indices out of range, or duplicate cards.
+    /// Inverse of `encode`. Returns `None` on anything malformed: wrong version digit, wrong
+    /// token count, lengths not summing to 52, card indices out of range, or duplicate cards.
     /// The seed is not part of the format (a resumed game doesn't need it); it is set to 0.
     pub fn decode(s: &str) -> Option<Self> {
         let t: Vec<u32> = s.split_whitespace().map(|x| x.parse().ok()).collect::<Option<Vec<u32>>>()?;
-        // Format: 13 pile lengths (stock, waste, 7 tableau, 4 foundations) + 52 cards = 65 tokens.
-        if t.len() != 65 {
+        // Format v1: version digit, move counter, 13 pile lengths (stock, waste, 7 tableau,
+        // 4 foundations) + 52 cards = 67 tokens.
+        if t.len() != 67 {
             return None;
         }
+        if t[0] != SAVE_VERSION {
+            return None;
+        }
+        let moves = t[1];
         // The 52 card tokens must be in range 0..52 with no duplicates...
         let mut seen = [false; 52];
-        for &c in &t[13..] {
+        for &c in &t[15..] {
             if c > 51 || seen[c as usize] {
                 return None;
             }
             seen[c as usize] = true;
         }
         // ...and the 13 declared pile lengths must sum to 52.
-        if t[..13].iter().map(|&x| x as usize).sum::<usize>() != 52 {
+        if t[2..15].iter().map(|&x| x as usize).sum::<usize>() != 52 {
             return None;
         }
-        let cards: Vec<Card> = t[13..].iter().map(|&c| Card(c as u8)).collect();
+        let cards: Vec<Card> = t[15..].iter().map(|&c| Card(c as u8)).collect();
         let mut stock = Vec::new();
         let mut waste = Vec::new();
         let mut tableau: [Vec<Card>; 7] = Default::default();
         let mut foundations: [Vec<Card>; 4] = Default::default();
         // Slice in the encoded order: stock, waste, tableau 0..6, foundations 0..3.
+        // The pile lengths sit at t[2..15]: stock t[2], waste t[3], tableau t[4+i], foundation t[11+i].
         let mut off = 0;
-        stock.extend_from_slice(&cards[off..off + t[0] as usize]);
-        off += t[0] as usize;
-        waste.extend_from_slice(&cards[off..off + t[1] as usize]);
-        off += t[1] as usize;
+        stock.extend_from_slice(&cards[off..off + t[2] as usize]);
+        off += t[2] as usize;
+        waste.extend_from_slice(&cards[off..off + t[3] as usize]);
+        off += t[3] as usize;
         for (i, p) in tableau.iter_mut().enumerate() {
-            p.extend_from_slice(&cards[off..off + t[2 + i] as usize]);
-            off += t[2 + i] as usize;
+            p.extend_from_slice(&cards[off..off + t[4 + i] as usize]);
+            off += t[4 + i] as usize;
         }
         for (i, p) in foundations.iter_mut().enumerate() {
-            p.extend_from_slice(&cards[off..off + t[9 + i] as usize]);
-            off += t[9 + i] as usize;
+            p.extend_from_slice(&cards[off..off + t[11 + i] as usize]);
+            off += t[11 + i] as usize;
         }
         debug_assert_eq!(off, 52);
         Some(Game {
@@ -302,7 +317,7 @@ impl Game {
             waste,
             tableau,
             foundations,
-            moves: 0,
+            moves,
             seed: 0,
         })
     }
