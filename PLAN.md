@@ -4,7 +4,7 @@ Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car 
 Written in Rust as a native PengVIn mod (ABI 1.7), depending on the `pengvin-mod` crate
 copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout ideas only, no code copied.
 
-**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 (playable on phone) is next.
+**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 code complete (2026-12-26), live acceptance pending.
 
 **Revision history:**
 - Rev 1: initial formalization.
@@ -15,13 +15,16 @@ copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout 
 - Rev 4: M1 complete — pure Klondike engine (`game.rs`) + seeded RNG (`rng.rs`) + 15 integration
   tests, all green headless (no game process). Save format settled as whitespace-separated tokens
   (13 pile lengths + 52 card indices); `moves` counter and waste-recycling order fixed. See §5 M1.
+- Rev 5: M2 code complete — pure UI layer (`ui.rs`): cursor state machine, press mapping, 512×1024
+  software renderer; ♠♥♦♣ glyphs in `font.rs`; `lib.rs` wired to the playable board via `Mutex<Ui>`.
+  35 tests green headless (9 lib + 15 engine + 11 UI). Decisions in §5 M2.
 
 ## 0. Reference files (full paths — check them directly, do not assume location)
 
 | Path | What it is | Used for |
 |---|---|---|
 | `/home/zeke/Documentos/Repos/Game-DeVIce/crates/pengvin-mod/` | The PengVIn mod library (ABI 1.7), Rust, GPL-3.0 | Copied verbatim into `pengvin-solitaire/crates/pengvin-mod/`. Key file: `/home/zeke/Documentos/Repos/Game-DeVIce/crates/pengvin-mod/src/phone.rs` (App trait, PRESS_* codes, paint API) |
-| `/home/zeke/Documentos/Repos/Game-DeVIce/src/font.rs` | 5×7 dot font, A–Z | Copied to `src/font.rs`; extend with ♠/♣ bitmaps in M2 |
+| `/home/zeke/Documentos/Repos/Game-DeVIce/src/font.rs` | 5×7 dot font, A–Z | Copied to `src/font.rs`; extended with ♠♥♦♣ bitmaps in M2 |
 | `/home/zeke/Documentos/Repos/Game-DeVIce/SWAP-THE-PHONE.md` | "How I swapped the phone" guide | Part 1 is the exact minimal-mod template (Cargo.toml, mod.toml, lib.rs shape) used in M0 |
 | `/home/zeke/Documentos/Repos/Game-DeVIce/src/hand.rs` | Game-DeVIce's `App` impl example | Pattern for `opened`/`press`/`closed` wiring |
 | `/home/zeke/Documentos/Repos/Game-DeVIce/rust-toolchain.toml` | Toolchain pin (channel 1.100.1) | Copied as-is |
@@ -106,13 +109,21 @@ pub enum Pile { Stock, Waste, Tableau(usize), Foundation(usize) }
 ### UI contract (ui.rs)
 
 ```rust
-pub struct Cursor { pub pile: Pile, pub idx: usize }   // which pile, which card/position in it
-pub fn render(game: &Game, cursor: &Cursor, won: bool, buf: &mut [u8; 512 * 1024 * 4]);
+pub struct Cursor { pub pile: Pile, pub idx: usize }   // which pile, which position in it
+pub struct Ui { /* game, cursor, carrying, won — fields pub for the tests */ }
+impl Ui {
+    pub fn new(seed: u64) -> Self;                     // fresh deal, cursor on the stock
+    pub fn press(&mut self, press: u32) -> bool;        // false on the closing Back
+    pub fn wheel(&mut self, notches: i32);              // one notch = one stock draw
+    pub fn render(&self, buf: &mut [u8; W * H * 4]);    // W=512, H=1024; pure
+}
+pub fn pile_order() -> [Pile; 13];                      // the LEFT/RIGHT walk order
+pub fn slot_rect(slot: usize) -> Rect;                   // layout math, public for tests (§7)
 ```
 
 - Layout (512×1024): top row = stock, waste, 4 foundations; below = 7 tableau columns
   (Windows-Klondike arrangement). Card ~64×96 px; cursor = highlight border + lift.
-- Suit glyphs: ♥ ♦ as simple shapes, ♠ ♣ as small bitmaps added to `font.rs` (which is A–Z only).
+- Suit glyphs: all four (♠♥♦♣) are small 5×7 bitmaps added to `font.rs` (done in M2).
 
 ### Wiring contract (lib.rs)
 
@@ -132,7 +143,7 @@ pub fn render(game: &Game, cursor: &Cursor, won: bool, buf: &mut [u8; 512 * 1024
 
 | Press | Action |
 |---|---|
-| LEFT/RIGHT | move cursor between piles (top row and tableau row) |
+| LEFT/RIGHT | move cursor between piles — one wrap-around sequence over all 13 piles: stock → waste → foundations 0..3 → tableau 0..6 → wrap |
 | UP/DOWN | within a pile: move selection to a card / to empty-pile slot |
 | ACCEPT | pick up a run (cursor validates `can_lift`), then place on cursor's pile (`move_run`); on stock: draw; on waste/foundation top: pick up |
 | BACK | cancel a carried run; if nothing carried, close (default close behavior) |
@@ -142,7 +153,9 @@ pub fn render(game: &Game, cursor: &Cursor, won: bool, buf: &mut [u8; 512 * 1024
 
 - All `App` callbacks arrive on the title's script thread and must return at once → press handlers only
   mutate `Game` + set a `dirty` atomic; **rendering happens in `NativeMod::tick`**, frame-driven,
-  only when dirty. No channels, no threads, no mutexes in MVP: one state object, one thread.
+  only when dirty. No channels, no threads; one state object behind a `Mutex<Ui>` — the one piece of
+  interior mutability the `&self` callbacks require (same shape as Game-DeVIce's `hand.rs`; never
+  contended, since every callback and `tick` run on the title's script thread).
 - Paint cost: 512×1024×4 = 2 MiB buffer, software fill only on state change — negligible.
 - Save on close: ~200 bytes sync write on the script thread; Game-DeVIce does comparable IO on this
   thread (rom scan, saves). Acceptable; revisit only if it ever stalls (Section 6).
@@ -183,12 +196,28 @@ during M1, recorded here so §3/§5 stay true:
   Waste recycling preserves draw order: `stock.extend(waste.drain(..).rev())`.
 - Purity is enforced by a test (`game_rs_has_zero_pengvin_imports`), not just review.
 
-### M2 — Playable on the phone
+### M2 — Playable on the phone ✅ (code complete 2026-12-26)
 `ui.rs` board rendering (stock, waste, foundations, 7 columns, cursor highlight), press mapping per
 Section 3, tick-driven paint, win screen ("YOU WIN" + moves), new-game flow.
 **Accept:** a full Klondike game is winnable using only phone input (arrows + accept + back);
 cursor can reach every pile and card; back cancels a carry before closing; render never runs when
 nothing changed (dirty flag); no visible lag per press.
+
+**Landed (code):** four units in the working tree — ♠♥♦♣ glyphs in `font.rs`; pure `ui.rs` +
+`tests/ui.rs`; `lib.rs` wiring; this PLAN update. Commits land on `m2-playability/*` (human). 35
+tests green headless (9 lib + 15 engine + 11 UI). Decisions made during M2, recorded here so
+§3/§5 stay true:
+- Cursor model: LEFT/RIGHT walks one wrap-around sequence of all **13** piles; UP/DOWN moves within
+  a pile; arriving on a pile selects its top card. Row transitions via UP/DOWN (top row ↔ tableau)
+  are **deferred** to a future iteration — TODO comment in `ui.rs`.
+- Win screen: "YOU WIN" + move count; input frozen (only Back gets through, and it closes).
+  Reopening the tile deals a fresh game — resume is M3.
+- Press mapping per the §3 table; wheel = one notch per stock draw (clamped; cards conserved).
+- `ui.rs` purity: the only pengvin_mod use is the `PRESS_*` constants (plain u32s), so tests run
+  headless like `game.rs`.
+- Layout: cards 64×96, 8px gutter; top row centred (starts x=44), tableau row starts x=8; tableau
+  overlap 3/4 card height, clamped so long piles stay on screen. `slot_rect` is public for §7 tests.
+- Live acceptance (winnable via phone input, no visible lag per press) is the remaining manual step.
 
 ### M3 — Persistence & stats
 `saves.rs`: save on every `CLOSED_*`, resume on open, "new game" action (BACK twice? — decide in
@@ -220,7 +249,7 @@ VISE pause-menu row · hotkey to open (must not collide with F6).
    stayed enabled alongside ours, no disabling needed. The F6 warning only applies to hotkeys — an M4
    hotkey, if ever added, must not collide with F6.
 5. **Save format drift** — versioned from M3; decode returns `None` on mismatch → fresh game, log it.
-6. **Suit glyphs** — `font.rs` is A–Z 5×7 only; ♠/♣ need small bitmap additions (trivial, M2).
+6. ~~**Suit glyphs**~~ — resolved in M2: ♠♥♦♣ 5×7 bitmaps added to `font.rs` (+ two unit tests).
 7. **Script-thread IO** — save-on-close writes on the title's thread; fine at ~200 B. If the game ever
    hiccups on close, move to a write-behind thread (Game-DeVIce's `cable`/`keeper` patterns show how).
 8. **Win detection vs. "stuck"** — no auto-lose in MVP; player deals on. Solver/hint is M4.
