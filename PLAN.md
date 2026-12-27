@@ -4,7 +4,7 @@ Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car 
 Written in Rust as a native PengVIn mod (ABI 1.7), depending on the `pengvin-mod` crate
 copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout ideas only, no code copied.
 
-**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 code complete (2026-12-26), live acceptance pending; M3 landed + live-accepted (2026-12-26).
+**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 code complete (2026-12-26), live acceptance pending; M3 landed + live-accepted (2026-12-26). Rev 7 (2026-12-26): M4–M7 planned — undo, synthesized sound, camera zoom, tile icon; scope approved, implementation pending.
 
 **Revision history:**
 - Rev 1: initial formalization.
@@ -23,6 +23,11 @@ copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout 
   corrupt/missing → fallback, never a panic); title screen (NEW GAME / RESUME / STATS) as the entry
   point on every open; win edge records stats exactly once. 47 tests green headless (13 lib + 15
   engine + 3 saves + 16 UI); live acceptance passed. Decisions in §5 M3.
+- Rev 7: M4–M7 planned for the "complete Klondike" version — M4 undo (session-only history, FIRST
+  press), M5 sound (synthesized PCM, Game-DeVIce's `atm.rs` pattern), M6 camera zoom (Game-DeVIce
+  style native hashes, probe-first, UI-zoom fallback), M7 tile icon + release polish. Scope
+  decisions: camera zoom over UI zoom; synthesized sound over shipped audio files; settings as
+  in-app title-screen rows. Backlog renumbered M8. See §5 M4–M7, §6 risk 9.
 
 ## 0. Reference files (full paths — check them directly, do not assume location)
 
@@ -73,15 +78,21 @@ pengvin-solitaire/
 │   ├── rng.rs                # seeded xorshift/PCG — deterministic deals for tests and fixtures
 │   ├── ui.rs                 # cursor state machine + 512×1024 RGBA software renderer
 │   ├── font.rs               # 5×7 dot font (copied from Game-DeVIce) + suit glyph bitmaps
-│   └── saves.rs              # save/resume + stats files under host.data_dir()
+│   ├── saves.rs              # save/resume + stats files under host.data_dir()
+│   ├── sound.rs              # M5: pure f32 waveform generators — synth cues, no audio files
+│   ├── settings.rs           # M5/M6: settings file (sound on/off, zoom step) under host.data_dir()
+│   ├── camzoom.rs            # M6: native-hash camera probe + zoom steps (live-verified, §6 risk 9)
+│   └── icon.rs               # M7: procedural tile icon (Game-DeVIce's round-tile SDF pattern)
 └── tests/
     ├── game.rs               # integration tests over the pure engine (seeded deals, save round-trip)
     ├── saves.rs              # persistence integration tests (resume, stats, corruption fallback)
+    ├── sound.rs              # M5: waveform shape + event → sound mapping
     └── ui.rs                 # UI tests (cursor, layout math, title/stats screens)
 ```
 
 Not needed (deliberately excluded, unlike Game-DeVIce): emulator cores, `phoneswap.rs`,
-hand poses, zoom, link cable, VISE. If any of those come back later, they are separate milestones.
+hand poses, link cable, VISE. Zoom returns as M6 (camera zoom, Game-DeVIce style, §5). If any of
+the others come back later, they are separate milestones.
 
 **`crate-type` note (Rev 2):** Game-DeVIce ships `crate-type = ["cdylib"]` only, which leaves
 `tests/*.rs` integration tests unable to import the crate ("unresolved or unlinked crate"; verified
@@ -154,7 +165,8 @@ pub fn slot_rect(slot: usize) -> Rect;                   // layout math, public 
 | UP/DOWN | within a pile: move selection to a card / to empty-pile slot |
 | ACCEPT | pick up a run (cursor validates `can_lift`), then place on cursor's pile (`move_run`); on stock: draw; on waste/foundation top: pick up |
 | BACK | cancel a carried run; if nothing carried, close (default close behavior) |
-| FIRST/SECOND | unused in MVP (reserved: second = auto-foundation) |
+| FIRST | undo (M4): pop the last draw/move; session-only history, empty after a new deal/resume |
+| SECOND | unused (reserved: auto-foundation) |
 
 ## 4. Execution model
 
@@ -253,11 +265,49 @@ restarts). Decisions made during M3, recorded here so §3/§5 stay true:
   win, so a win is never double-counted; resuming an already-won game shows the win screen without
   re-recording.
 
-### M4 — Backlog (not committed; pick later)
-Zoom settings · Draw-3 setting · card deal/move animations · sound via `host.audio().play_file` · undo ·
-hint/solver (solitaire.gg has a backtracking+propagation solver to study) · more variants
-(freecell/spider — solitaire.gg's pile-options architecture is the reference) · tile icon ·
-VISE pause-menu row · hotkey to open (must not collide with F6).
+### M4 — Undo (planned)
+Session-only undo history in `game.rs`: a snapshot (13 pile lengths + 52 cards + moves counter)
+pushed before every successful `draw` and `move_run`; `undo()` pops and restores it exactly. Not
+persisted — the save format stays v1; the stack is empty after a new deal and after RESUME. Input:
+FIRST press (§3). No undo while carrying; the win screen stays frozen as in M2 (undo after winning
+is not a thing).
+**Accept:** `cargo test` green — undo restores exact piles and moves counter for stock draw, waste
+recycling, tableau and foundation moves; empty stack is a no-op; undoing a move un-counts it. Live:
+undo works on the phone.
+
+### M5 — Sound (planned)
+Synthesized audio, Game-DeVIce's `atm.rs` pattern: a pure `sound.rs` generates f32 waveforms
+(draw click, place thunk, invalid buzz, recycle sweep, win arpeggio), pre-generated once at init and
+played via `host.audio().play_pcm` on a clip slot; skipped when sound is off. `ui.rs` emits sound
+events from press outcomes; `lib.rs` drains them and plays (script thread, as today). New
+`settings.rs`: a tiny settings file under `host.data_dir()` (`sound: bool`, later `zoom`),
+missing/corrupt → defaults, never a panic (same posture as `saves.rs`). SOUND row on the title
+screen; ACCEPT cycles it in place.
+**Accept:** headless tests for waveform shape (length, range, envelope) and event → sound mapping;
+live: draws/moves/invalid/win are audible, muting works, the setting persists across restarts.
+
+### M6 — Camera zoom (planned; experiment-first)
+Game-DeVIce's `zoom.rs` approach: native hashes (`SET_CAM_FOV`, `GAMEPLAY_CAM_COORD`, …) behind an
+init-time probe that logs which resolve on the installed build; steps [1.0, 1.5, 2.1, 3.2, 6.6]
+with Game-DeVIce's names; smooth per-tick interpolation. Applied while the app is open, original
+camera state restored on close. ZOOM row on the title screen; the step persists in `settings.rs`.
+The stock phone's model geometry is unknown to us and the hashes are build-specific (§6 risk 9),
+so this milestone is an experiment with a graceful exit, not a promise.
+**Accept (live):** stepping ZOOM visibly changes the phone's apparent size; if the native path proves
+infeasible, the row is hidden and the failure logged — no crash, no regression. Fallback, decided
+after the probe: UI zoom in the paint buffer (bigger cards + scrolling viewport, pure `ui.rs`).
+
+### M7 — Icon & release polish (planned)
+Procedural tile icon (`src/icon.rs`, Game-DeVIce's round-tile SDF pattern — ace/suit motif,
+128×128, `ICON_MOST` is 512), wired via `Listing.icon`. README/NOTICE attribution check,
+`mod.toml` version bump, full live acceptance tour of M4–M7.
+**Accept:** the tile shows the icon on the phone home screen; icon tests pin size, alpha mask and
+motif pixels; `cargo test` green.
+
+### M8 — Backlog (not committed; pick later)
+Draw-3 setting · card deal/move animations · hint/solver (solitaire.gg has a backtracking+propagation
+solver to study) · more variants (freecell/spider — solitaire.gg's pile-options architecture is the
+reference) · VISE pause-menu row · hotkey to open (must not collide with F6).
 
 ## 6. Risks & open items
 
@@ -273,24 +323,31 @@ VISE pause-menu row · hotkey to open (must not collide with F6).
    `input.rs`) does expose `pointer_pos`/`pointer_view`, but in *window* space — mapping those onto the
    phone's 512×1024 screen would be speculative; out of MVP scope either way.
 4. **F6 / phone conflicts** — resolved by M0: phone app tiles from different mods coexist; Game-DeVIce
-   stayed enabled alongside ours, no disabling needed. The F6 warning only applies to hotkeys — an M4
+   stayed enabled alongside ours, no disabling needed. The F6 warning only applies to hotkeys — an M8
    hotkey, if ever added, must not collide with F6.
 5. ~~**Save format drift**~~ — resolved in M3: format v1 carries a leading version digit; decode
    returns `None` on mismatch → fresh game, logged.
 6. ~~**Suit glyphs**~~ — resolved in M2: ♠♥♦♣ 5×7 bitmaps added to `font.rs` (+ two unit tests).
 7. **Script-thread IO** — save-on-close writes on the title's thread; fine at ~200 B. If the game ever
    hiccups on close, move to a write-behind thread (Game-DeVIce's `cable`/`keeper` patterns show how).
-8. **Win detection vs. "stuck"** — no auto-lose in MVP; player deals on. Solver/hint is M4.
+8. **Win detection vs. "stuck"** — no auto-lose in MVP; player deals on. Solver/hint is M8.
+9. **Native hashes (M6 camera zoom)** — Game-DeVIce's `zoom.rs` calls natives by hash (`SET_CAM_FOV`
+    and friends) pinned to its game build, and its geometry constants describe its own Game Boy phone
+    model. The stock PengVIn phone's geometry is unknown to us and hashes may differ per build: M6
+    probes at init and logs what resolves; if the camera path proves infeasible, the fallback is UI
+    zoom in the paint buffer (bigger cards + scrolling viewport), which is pure and testable.
 
 ## 7. Testing strategy
 
 - `game.rs` is pure: every rule is a unit test with seeded RNG fixtures; no test needs the game process,
-  the `.so`, or PengVIn installed. `cargo test --release` is the gate for M1–M3.
+  the `.so`, or PengVIn installed. `cargo test --release` is the gate for M1–M7.
 - `tests/game.rs`: integration tests over the public engine API (deal → scripted moves → win).
 - `ui.rs`: test layout math (pile rects fit 512×1024, no overlap), not golden pixels; a render smoke test
   that `render` fills the buffer and changes it when state changes.
 - `saves.rs`: round-trip encode/decode, version mismatch → `None`.
-- Manual acceptance per milestone happens in the live game (M0 tile appears; M2 winnable; M3 resume).
+- `sound.rs` (M5): pure waveform generators — length, range, envelope; event → sound mapping.
+- Manual acceptance per milestone happens in the live game (M0 tile appears; M2 winnable; M3 resume;
+  M4 undo; M5 audible + mute persists; M6 zoom steps; M7 icon shows).
 
 ## 8. First implementation steps
 
