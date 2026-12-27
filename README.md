@@ -3,7 +3,7 @@
 Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car game's title.
 A native mod (ABI 1.7) written in Rust; see PLAN.md for the plan and AGENTS.md for how we work.
 
-**Status:** M0–M5 landed — playable board, save/resume, stats, title screen, undo, sound. 76 tests green headless.
+**Status:** M0–M7 landed — playable board, save/resume, stats, title screen, undo, sound, tile icon. 83 tests green headless.
 
 ## Controls
 
@@ -29,9 +29,15 @@ when the empty stock recycles the waste, and an arpeggio on the win. The SOUND r
 screen toggles sound on/off; the setting persists across restarts (`settings.txt` under the game's
 data dir). Synth pattern borrowed from Game-DeVIce's `atm.rs` (GPL-3.0, see attribution below).
 
+## Icon
+
+The phone tile's icon is drawn procedurally at startup (`src/icon.rs`): an ace of spades on a
+round felt tile, built from SDF primitives in Game-DeVIce's round-tile pattern — no image files
+ship with the mod, same posture as the sound.
+
 ## Licence and attribution
 
-GPL-3.0-only, like Game-DeVIce.
+GPL-3.0-only, like Game-DeVIce. `NOTICE.txt` lists every part with its origin and license.
 
 - `crates/pengvin-mod/` — PengVIn's crate for native mods (ABI 1.7), vendored verbatim from
   [Game-DeVIce](https://github.com/StrawberryEggRoll/Game-DeVIce), GNU GPL version 3 or later.

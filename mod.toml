@@ -1,5 +1,5 @@
 name = "PengVIn Solitaire"
-version = "0.1.0"
+version = "1.0.0"
 author = "zeke"
 description = "Klondike solitaire (draw 1) as an app on the in-game PengVIn phone."
 library = "libpengvin_solitaire.so"
