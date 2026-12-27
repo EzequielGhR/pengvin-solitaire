@@ -1,4 +1,4 @@
-//! M3 acceptance tests for the persistence layer (PLAN.md §5): the save file resumes the
+//! Acceptance tests for the persistence layer: the save file resumes the
 //! exact state across "sessions" (put the phone away → reopen), the stats file accumulates
 //! across game restarts, and corrupt/missing files fall back instead of panicking.
 //! Headless: temp directories only, no PengVIn process (AGENTS.md §5).
@@ -36,7 +36,7 @@ impl Drop for TempDir {
 
 #[test]
 fn putting_the_phone_away_and_reopening_resumes_the_exact_state() {
-    // M3 acceptance: mid-game state survives a close/open cycle — piles AND move counter.
+    // Mid-game state survives a close/open cycle — piles AND move counter.
     let dir = TempDir::new("resume");
     let mut g = Game::new(2026);
     for _ in 0..9 {
@@ -69,7 +69,7 @@ fn putting_the_phone_away_and_reopening_resumes_the_exact_state() {
 
 #[test]
 fn stats_persist_across_game_restarts() {
-    // M3 acceptance: stats survive the app's lifetime — played counts fresh deals, wins and
+    // Stats survive the app's lifetime — played counts fresh deals, wins and
     // best-moves accumulate across restarts.
     let dir = TempDir::new("stats");
     let mut st = saves::load_stats(dir.path()).unwrap_or_default();
@@ -95,7 +95,7 @@ fn stats_persist_across_game_restarts() {
 
 #[test]
 fn corrupt_files_fall_back_instead_of_panicking() {
-    // PLAN.md §6 risk 5: unknown version / garbage → None → the caller deals fresh.
+    // Unknown version / garbage → None → the caller deals fresh.
     let dir = TempDir::new("corrupt");
     fs::write(std::path::Path::new(dir.path()).join(SAVE_FILE), "9 9 9").expect("write");
     fs::write(std::path::Path::new(dir.path()).join(STATS_FILE), "\u{ffff} not stats").expect("write");

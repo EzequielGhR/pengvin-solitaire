@@ -1,21 +1,20 @@
 //! Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car game's title.
 //!
-//! M3 (PLAN.md §5): persistence — a title screen (NEW GAME / RESUME / STATS) on every open,
+//! Persistence: a title screen (NEW GAME / RESUME / STATS) on every open,
 //! the game saved on every `CLOSED_*` and resumed on demand, and a stats file (games played,
 //! wins, best moves) under `host.data_dir()`. All `App` callbacks arrive on the title's script
 //! thread and must return at once; presses only mutate the `Ui` state behind a mutex and flip
-//! the `dirty` flag, painting happens in `NativeMod::tick` (PLAN.md §4). The mutex is the one
-//! piece of interior mutability the `&self` callbacks require (same shape as Game-DeVIce's
-//! `hand.rs`); it is never contended.
+//! the `dirty` flag, painting happens in `NativeMod::tick`. The mutex is the one
+//! piece of interior mutability the `&self` callbacks require; it is never contended.
 //!
-//! M5 (PLAN.md §5): sound — `sound.rs` synthesizes the cues (no audio files); the clips are
+//! Sound: `sound.rs` synthesizes the cues (no audio files); the clips are
 //! pre-generated once at init, and `ui.rs` queues an event per press outcome. `lib.rs` drains
 //! the queue after each press/wheel and plays it via `host.audio().play_pcm` (short cues share
 //! slot 0, the win arpeggio gets slot 1 so it isn't cut off). The SOUND row on the title screen
 //! toggles the setting; `settings.rs` persists it under `host.data_dir()`.
 //!
-//! M7 (PLAN.md §5): icon — `icon.rs` draws the tile's ace-of-spades icon procedurally
-//! (Game-DeVIce's round-tile SDF pattern), wired via `Listing.icon` at init.
+//! Icon: `icon.rs` draws the tile's ace-of-spades icon procedurally
+//! (SDF primitives), wired via `Listing.icon` at init.
 
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -37,23 +36,22 @@ use crate::game::{Game, Pile};
 use crate::settings::Settings;
 use crate::ui::{Cursor, Mode, TitleChoice, Ui, H, W};
 
-/// A nondeterministic seed for fresh deals (M3: NEW GAME deals; RESUME restores a save).
+/// A nondeterministic seed for fresh deals (NEW GAME deals; RESUME restores a save).
 fn new_seed() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
 }
 
-/// The app behind the tile. Presses only mutate the `Ui` state and flip `dirty`; `tick` paints
-/// (PLAN.md §4). The mutex is never contended: every callback and `tick` run on the title's
-/// script thread (Game-DeVIce's `hand.rs` uses the same shape).
+/// The app behind the tile. Presses only mutate the `Ui` state and flip `dirty`; `tick` paints.
+/// The mutex is never contended: every callback and `tick` run on the title's script thread.
 struct Solitaire {
     host: Host,
     id: AtomicU32,
     dirty: AtomicBool,
     ui: Mutex<Ui>,
-    /// M3: persistence directory; empty when the host gave none (persistence then lives
+    /// Persistence directory; empty when the host gave none (persistence then lives
     /// for the session only — stats still accumulate in memory, saves are skipped).
     data_dir: String,
-    /// M5: the synthesized clips, pre-generated once at init, indexed by `sound::Event as
+    /// The synthesized clips, pre-generated once at init, indexed by `sound::Event as
     /// usize` (pinned by `sound_events_index_their_clips` in the tests below).
     clips: Vec<Vec<f32>>,
 }
@@ -67,7 +65,7 @@ impl Solitaire {
     }
 
     /// Render the board into a fresh buffer and hand it to the phone. Only called from `tick`
-    /// when `dirty` (PLAN.md §4). Paint copies the pixels, so the buffer can be transient.
+    /// when `dirty`. Paint copies the pixels, so the buffer can be transient.
     fn repaint(&self) {
         let id = self.id.load(Ordering::Relaxed);
         let mut buf = vec![0u8; W * H * 4];
@@ -75,7 +73,7 @@ impl Solitaire {
         self.host.phone().paint(id, &buf);
     }
 
-    // --- M3 persistence ---------------------------------------------------------------
+    // --- persistence ---------------------------------------------------------------------
 
     /// Write the stats to disk. No-op (stats stay in memory) when the host gave no data dir.
     fn persist_stats(&self) {
@@ -88,7 +86,7 @@ impl Solitaire {
         }
     }
 
-    /// Title-screen ACCEPT (M3): perform the IO the choice implies — deal fresh or resume —
+    /// Title-screen ACCEPT: perform the IO the choice implies — deal fresh or resume —
     /// then hand the board back to the player.
     fn consume_title_choice(&self) {
         let choice = self.with_ui(|ui| ui.choice.take());
@@ -117,7 +115,7 @@ impl Solitaire {
     }
 
     /// RESUME: load the save file; missing, corrupt, or a version this build doesn't know
-    /// falls back to a fresh deal (PLAN.md §6 risk 5), logged.
+    /// falls back to a fresh deal, logged.
     fn resume(&self) {
         let loaded = if self.data_dir.is_empty() {
             None
@@ -147,7 +145,7 @@ impl Solitaire {
         }
     }
 
-    /// Win edge (M3): record the win once per transition (`Ui::just_won`), persist stats.
+    /// Win edge: record the win once per transition (`Ui::just_won`), persist stats.
     fn consume_win(&self) {
         let hit = self.with_ui(|ui| {
             if ui.just_won {
@@ -164,9 +162,9 @@ impl Solitaire {
         }
     }
 
-    // --- M5 sound ---------------------------------------------------------------------------
+    // --- sound ---------------------------------------------------------------------------------
 
-    /// SOUND row edge (M5): persist the setting when the host gave a data dir (session-only
+    /// SOUND row edge: persist the setting when the host gave a data dir (session-only
     /// otherwise, like the stats fallback), and log the new state.
     fn consume_sound_toggle(&self) {
         let changed = self.with_ui(|ui| std::mem::replace(&mut ui.sound_changed, false));
@@ -184,10 +182,10 @@ impl Solitaire {
         }
     }
 
-    /// Drain the cue queue `ui.rs` filled and play it (M5). Skipped entirely when sound is
+    /// Drain the cue queue `ui.rs` filled and play it. Skipped entirely when sound is
     /// off — the queue is still drained, so it never grows while muted. Short cues share
     /// slot 0 (one press produces at most one of them); the win arpeggio gets slot 1 so the
-    /// last placement's thunk doesn't cut it off (Game-DeVIce's `atm.rs` slot grouping).
+    /// last placement's thunk doesn't cut it off.
     fn play_queued_sounds(&self) {
         let events = self.with_ui(|ui| std::mem::take(&mut ui.sounds));
         if events.is_empty() {
@@ -208,7 +206,7 @@ impl Solitaire {
 }
 
 impl App for Solitaire {
-    /// The player chose the tile (M3): the title screen is the entry point. RESUME is
+    /// The player chose the tile: the title screen is the entry point. RESUME is
     /// pre-selected when a save file exists, NEW GAME otherwise.
     fn opened(&self) {
         let save_exists = !self.data_dir.is_empty() && std::path::Path::new(&self.data_dir).join(saves::SAVE_FILE).exists();
@@ -222,7 +220,7 @@ impl App for Solitaire {
         self.host.log(LogLevel::Info, &format!("solitaire: opened, title screen (save: {save_exists})"));
     }
 
-    /// Map the press to a game action (PLAN.md §3). Returns whether the app used it: a Back
+    /// Map the press to a game action. Returns whether the app used it: a Back
     /// with nothing carried returns false, which closes the app (`pengvin_mod::phone`).
     fn press(&self, press: u32, _again: bool) -> bool {
         let used = self.with_ui(|ui| ui.press(press));
@@ -236,14 +234,14 @@ impl App for Solitaire {
         used
     }
 
-    /// Mouse wheel: one notch = one stock draw (PLAN.md §3). Ignored off the board.
+    /// Mouse wheel: one notch = one stock draw. Ignored off the board.
     fn wheel(&self, notches: i32) {
         self.with_ui(|ui| ui.wheel(notches));
         self.dirty.store(true, Ordering::Relaxed);
         self.play_queued_sounds();
     }
 
-    /// M3: save on every `CLOSED_*` — but only when a game was actually in play, so a
+    /// Save on every `CLOSED_*` — but only when a game was actually in play, so a
     /// title-screen-only session leaves no phantom save behind.
     fn closed(&self, why: u32) {
         let saved = self.with_ui(|ui| {
@@ -272,10 +270,10 @@ impl NativeMod for PengvinSolitaire {
         if data_dir.is_empty() {
             host.log(LogLevel::Warn, "solitaire: host gave no data dir; saves disabled, stats session-only");
         }
-        // M5: pre-generate the synthesized clips once (PLAN.md §5) — indexed by
+        // Pre-generate the synthesized clips once — indexed by
         // `sound::Event as usize`, so EVENTS must stay in enum order (pinned by a test).
         let clips: Vec<Vec<f32>> = sound::EVENTS.iter().map(|&e| sound::clip(e)).collect();
-        // M5: the sound setting; missing or corrupt → defaults (sound on), same fallback
+        // The sound setting; missing or corrupt → defaults (sound on), same fallback
         // posture as the save/stats files.
         let settings = if data_dir.is_empty() {
             Settings::default()
@@ -298,8 +296,7 @@ impl NativeMod for PengvinSolitaire {
             data_dir,
             clips,
         });
-        // M7: the procedural ace-of-spades tile icon (src/icon.rs), same Listing shape as
-        // Game-DeVIce's bill.rs.
+        // The procedural ace-of-spades tile icon (src/icon.rs).
         let icon_pixels = icon::draw();
         let tile = Listing {
             key: "solitaire",
@@ -316,7 +313,7 @@ impl NativeMod for PengvinSolitaire {
         Ok(Self { solitaire })
     }
 
-    /// Frame-driven: paint only when something changed (PLAN.md §4).
+    /// Frame-driven: paint only when something changed.
     fn tick(&self, _frame: u32, _dt: f64, _player_ready: bool) {
         if self.solitaire.dirty.swap(false, Ordering::Relaxed) {
             self.solitaire.repaint();
@@ -331,8 +328,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vendored_font_matches_game_device() {
-        // src/font.rs is a copy of Game-DeVIce's, extended with the four suit glyphs in M2;
+    fn vendored_font_letters_are_pinned() {
+        // src/font.rs is the vendored 5x7 dot font, extended with the four suit glyphs;
         // pin the vendored letters so a stray edit shows up.
         assert_eq!(font::glyph('H'), [17, 17, 17, 31, 17, 17, 17]);
         assert_eq!(font::glyph('O'), [14, 17, 17, 17, 17, 17, 14]);

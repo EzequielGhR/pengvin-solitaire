@@ -1,9 +1,9 @@
-//! M7 acceptance tests for the tile icon (PLAN.md §5/§7): size, the round-tile alpha mask,
+//! Acceptance tests for the tile icon: size, the round-tile alpha mask,
 //! the ace-of-spades motif pixels, mirror symmetry — all headless, plain byte vectors, no
 //! PengVIn, no game process (AGENTS.md §5).
 //!
-//! The icon itself lives in `src/icon.rs` (procedural SDF, Game-DeVIce's round-tile
-//! pattern); these tests pin its contract so a stray edit shows up.
+//! The icon itself lives in `src/icon.rs` (procedural SDF);
+//! these tests pin its contract so a stray edit shows up.
 
 use pengvin_mod::phone::ICON_MOST;
 use pengvin_solitaire::icon::{draw, SIDE};

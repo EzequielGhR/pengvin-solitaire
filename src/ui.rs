@@ -1,12 +1,12 @@
-//! Pure presentation + input layer (PLAN.md §3): cursor state machine, press mapping, and the
+//! Pure presentation + input layer: cursor state machine, press mapping, and the
 //! 512x1024 software renderer. Headless-testable (`tests/ui.rs`): the only pengvin_mod use is the
 //! `PRESS_*` constants — plain u32s, no Host/FFI at runtime — so `cargo test` needs no game.
 //!
-//! Cursor model (M2): LEFT/RIGHT walks one wrap-around sequence of all 13 piles — stock, waste,
+//! Cursor model: LEFT/RIGHT walks one wrap-around sequence of all 13 piles — stock, waste,
 //! foundations 0..3, tableau 0..6 — so row changes are just wraps (F3 → T0, T6 → stock).
 //! UP/DOWN moves the selection within a pile (tableau: which card; top-row piles: a single slot).
 //!
-//! TODO(future iteration, deferred from M2): make UP/DOWN also change rows when the cursor is on
+//! TODO(future iteration, see FUTURE.md): make UP/DOWN also change rows when the cursor is on
 //! a top-row pile (down → first tableau pile below it) and on a tableau top card (up → the upper
 //! row). LEFT/RIGHT wrapping already reaches every pile; this is pure nicety.
 
@@ -15,7 +15,7 @@ use crate::game::{Card, Game, Pile};
 use crate::sound;
 use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_FIRST, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
 
-/// Screen geometry (PLAN.md §3): top row = stock, waste, 4 foundations; below = 7 tableau
+/// Screen geometry: top row = stock, waste, 4 foundations; below = 7 tableau
 /// columns. Cards are 64x96 with an 8px gutter; the top row is centred, the tableau row spans
 /// the width.
 pub const W: usize = 512;
@@ -48,7 +48,7 @@ pub fn pile_order() -> [Pile; 13] {
     p
 }
 
-/// Which screen the app is showing (M3, PLAN.md §5). The title screen is the entry point
+/// Which screen the app is showing. The title screen is the entry point
 /// on every open; `Board` is the Klondike game; `Stats` is the stats sheet.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -57,7 +57,7 @@ pub enum Mode {
     Stats,
 }
 
-/// What the title screen's ACCEPT selected (M3). `lib.rs` performs the IO (fresh deal or
+/// What the title screen's ACCEPT selected. `lib.rs` performs the IO (fresh deal or
 /// resume from the save file) and flips `Ui` to `Mode::Board`; the STATS row needs no IO,
 /// so `ui.rs` handles that switch itself.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,7 +67,7 @@ pub enum TitleChoice {
 }
 
 /// The title screen's rows, top to bottom; `title_sel` indexes this. The SOUND row shows
-/// its current state (M5), so the list is a function of the setting, not a const.
+/// its current state, so the list is a function of the setting, not a const.
 pub fn title_rows(sound_on: bool) -> [&'static str; 4] {
     ["NEW GAME", "RESUME", "STATS", if sound_on { "SOUND ON" } else { "SOUND OFF" }]
 }
@@ -108,26 +108,26 @@ pub struct Ui {
     /// Source pile + index of the run currently carried, if any.
     pub carrying: Option<(Pile, usize)>,
     pub won: bool,
-    /// M3: which screen is showing (title → board, title → stats).
+    /// Which screen is showing (title → board, title → stats).
     pub mode: Mode,
-    /// M3: which title row is selected (indexes `title_rows`).
+    /// Which title row is selected (indexes `title_rows`).
     pub title_sel: usize,
-    /// M3: set by the title screen's ACCEPT on NEW GAME/RESUME; `lib.rs` consumes it
+    /// Set by the title screen's ACCEPT on NEW GAME/RESUME; `lib.rs` consumes it
     /// (fresh deal or resume) and flips `mode` to `Board`.
     pub choice: Option<TitleChoice>,
-    /// M3: win edge — set once when the board freezes on a win; `lib.rs` consumes it to
+    /// Win edge — set once when the board freezes on a win; `lib.rs` consumes it to
     /// record the win in `stats` (so a win is never double-counted).
     pub just_won: bool,
-    /// M3 stats (games played, wins, best moves). Owned here so the stats screen can
+    /// Stats (games played, wins, best moves). Owned here so the stats screen can
     /// render it; `lib.rs` drives the mutations and persists after each change.
     pub stats: crate::saves::Stats,
-    /// M5: sound cues queued by press outcomes; `lib.rs` drains them after each press/wheel
+    /// Sound cues queued by press outcomes; `lib.rs` drains them after each press/wheel
     /// and plays them (skipped entirely when `sound_on` is false).
     pub sounds: Vec<sound::Event>,
-    /// M5: the sound setting (SOUND row on the title screen toggles it; `lib.rs` persists
+    /// The sound setting (SOUND row on the title screen toggles it; `lib.rs` persists
     /// it on the `sound_changed` edge).
     pub sound_on: bool,
-    /// M5: edge — set when the SOUND row is toggled; consumed by `lib.rs` (persist + log),
+    /// Edge — set when the SOUND row is toggled; consumed by `lib.rs` (persist + log),
     /// same pattern as `just_won`.
     pub sound_changed: bool,
 }
@@ -153,8 +153,8 @@ impl Ui {
         }
     }
 
-    /// One `PRESS_*` code, dispatched by the current screen (M3). Returns whether the app
-    /// used it: a `PRESS_BACK` that should close the app returns false (PLAN.md §3).
+    /// One `PRESS_*` code, dispatched by the current screen. Returns whether the app
+    /// used it: a `PRESS_BACK` that should close the app returns false.
     pub fn press(&mut self, press: u32) -> bool {
         match self.mode {
             Mode::Title => self.press_title(press),
@@ -184,7 +184,7 @@ impl Ui {
                     1 => self.choice = Some(TitleChoice::Resume),
                     2 => self.mode = Mode::Stats, // STATS row: no IO, switch screens here
                     _ => {
-                        // SOUND row (M5): toggle in place; the edge is consumed by lib.rs,
+                        // SOUND row: toggle in place; the edge is consumed by lib.rs,
                         // which persists the setting. No cue plays while muting — and the
                         // first press ON does not cue itself either (the queue drains after
                         // this press, and nothing was queued before the toggle).
@@ -207,7 +207,7 @@ impl Ui {
         true
     }
 
-    /// Klondike board (M2 behaviour, unchanged).
+    /// Klondike board.
     fn press_board(&mut self, press: u32) -> bool {
         if self.won {
             // Frozen board: only Back gets through, and it closes (false).
@@ -242,7 +242,7 @@ impl Ui {
                 }
             }
             PRESS_FIRST => {
-                // M4 undo (PLAN.md §5): session-only history in `Game`. No undo while
+                // Undo: session-only history in `Game`. No undo while
                 // carrying (Back cancels the carry first); the frozen win screen never
                 // undoes (the `won` branch above swallows it). Empty stack → no-op.
                 if self.carrying.is_none() && self.game.undo() {
@@ -251,11 +251,11 @@ impl Ui {
                 }
                 true
             }
-            _ => true, // SECOND/wheel-adjacent codes: unused in MVP (PLAN.md §3)
+            _ => true, // SECOND/wheel-adjacent codes: unused in MVP
         }
     }
 
-    /// Mouse wheel: each notch is one stock draw (PLAN.md §3). Clamped to what exists.
+    /// Mouse wheel: each notch is one stock draw. Clamped to what exists.
     /// Ignored off the board (title/stats screens, frozen win screen).
     pub fn wheel(&mut self, notches: i32) {
         if self.mode != Mode::Board || self.won {
@@ -322,7 +322,7 @@ impl Ui {
         }
     }
 
-    /// Draw the stock and queue the matching cue (M5): a click for an ordinary draw, the
+    /// Draw the stock and queue the matching cue: a click for an ordinary draw, the
     /// sweep when the empty stock recycles the waste. Returns whether anything moved.
     fn draw_with_cue(&mut self) -> bool {
         let recycling = self.game.stock.is_empty() && !self.game.waste.is_empty();
@@ -386,7 +386,7 @@ impl Ui {
 
 /// Left edge/top of cursor slot `slot` (0..10, the `pile_order` position): slots 0..5 are the
 /// centred 6-pile top row, 6..12 the 7-column tableau row. Public so `tests/ui.rs` can check
-/// the layout math (PLAN.md §7).
+/// the layout math.
 pub fn slot_rect(slot: usize) -> Rect {
     if slot >= 6 {
         // 7 columns: 7*64 + 6*8 = 496, centred in 512 → 8px margins.
@@ -468,7 +468,7 @@ fn frame_t(buf: &mut [u8], x: usize, y: usize, w: usize, h: usize, t: usize, rgb
     }
 }
 
-/// 5x7 dot font, `scale` per dot, one glyph per char (same shape as lib.rs's M0 helper).
+/// 5x7 dot font, `scale` per dot, one glyph per char.
 fn text(buf: &mut [u8], s: &str, x: usize, y: usize, scale: usize, rgba: [u8; 4]) {
     let mut cx = x;
     for c in s.chars() {
@@ -484,14 +484,13 @@ fn text(buf: &mut [u8], s: &str, x: usize, y: usize, scale: usize, rgba: [u8; 4]
 }
 
 /// Pixel width of `text` at `scale`: each glyph is 5*scale wide plus a scale gap, minus the
-/// trailing gap (same metric as lib.rs's M0 `draw_text`). Public so `tests/ui.rs` can pin the
-/// M6 glyph scales against the card face.
+/// trailing gap. Public so `tests/ui.rs` can pin the glyph scales against the card face.
 pub fn text_width(s: &str, scale: usize) -> usize {
     (s.chars().count() * 6 * scale).saturating_sub(scale)
 }
 
-/// M6 (PLAN.md §5): card-face glyph scales, in dot-font "dots" (1 dot = `scale` px).
-/// Uniform 1.5x of the M2 default (scale 2) is the live-tuned starting point; a follow-up
+/// Card-face glyph scales, in dot-font "dots" (1 dot = `scale` px).
+/// Uniform 1.5x of the original scale-2 cards is the live-tuned starting point; a follow-up
 /// PR may offer a settings row trading the edge suit away for a bigger centre pip.
 /// These consts are the single source of truth — every offset in `draw_card` derives
 /// from them, no scale-2 literals left behind.
@@ -514,7 +513,7 @@ fn draw_card(buf: &mut [u8], x: usize, y: usize, card: Option<Card>, highlighted
             let rank = RANKS[c.rank() as usize];
             text(buf, rank, x + 4, y + 4, RANK_SCALE, ink);
             let suit = SUITS[c.suit() as usize];
-            // Offsets derive from the M6 scale consts: the edge suit sits EDGE_SCALE glyphs
+            // Offsets derive from the scale consts: the edge suit sits EDGE_SCALE glyphs
             // above the bottom margin, the centre pip is centred on both axes.
             text(buf, suit, x + 4, y + CARD_H - 4 - 7 * EDGE_SCALE, EDGE_SCALE, ink);
             text(buf, suit, x + CARD_W / 2 - text_width(suit, CENTER_SCALE) / 2, y + CARD_H / 2 - (7 * CENTER_SCALE) / 2, CENTER_SCALE, ink);
@@ -589,8 +588,8 @@ fn draw_tableau(buf: &mut [u8], rect: Rect, i: usize, g: &Game, cursor: Cursor, 
     }
 }
 
-/// Title screen (M3): the app name + the row menu. The selected row gets the amber band;
-/// the SOUND row (M5) shows its current state.
+/// Title screen: the app name + the row menu. The selected row gets the amber band;
+/// the SOUND row shows its current state.
 fn draw_title(buf: &mut [u8], sel: usize, sound_on: bool) {
     const HEAD: usize = 6;
     const ROW: usize = 3;
@@ -609,7 +608,7 @@ fn draw_title(buf: &mut [u8], sel: usize, sound_on: bool) {
     }
 }
 
-/// Stats sheet (M3): the three counters. `best_moves == 0` means no wins yet → "-".
+/// Stats sheet: the three counters. `best_moves == 0` means no wins yet → "-".
 fn draw_stats(buf: &mut [u8], stats: &crate::saves::Stats) {
     const HEAD: usize = 6;
     const ROW: usize = 3;

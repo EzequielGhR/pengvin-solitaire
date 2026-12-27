@@ -1,8 +1,8 @@
-//! M5 acceptance tests for the sound layer (PLAN.md §5): waveform shape (length, range,
+//! Acceptance tests for the sound layer: waveform shape (length, range,
 //! envelope) and the event → sound mapping, all headless — plain f32 vectors, no PengVIn
 //! process, no audio device (AGENTS.md §5).
 //!
-//! The synth itself lives in `src/sound.rs` (pure DSP, Game-DeVIce's `atm.rs` pattern);
+//! The synth itself lives in `src/sound.rs` (pure DSP);
 //! these tests pin its contract so a stray edit shows up, and the mapping every cue the
 //! board can produce has a clip.
 
@@ -60,9 +60,9 @@ fn clips_are_deterministic() {
 }
 
 /// The mapping the board actually produces: every cue `ui.rs` can emit has a clip, and the
-/// five events cover the M5 set (draw, place, invalid, recycle, win).
+/// five events cover the full set (draw, place, invalid, recycle, win).
 #[test]
-fn the_m5_event_set_is_complete() {
+fn the_event_set_is_complete() {
     let mut names: Vec<&str> = sound::EVENTS
         .iter()
         .map(|e| match e {

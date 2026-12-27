@@ -1,12 +1,11 @@
-//! The phone tile's icon: an ace of spades on a round felt tile (M7). Same procedural SDF
-//! pattern as Game-DeVIce's `src/icon.rs` (their round-tile `inside()` helper draws the Game
-//! Boy and Bill's PC the same way); no image files ship with the mod.
+//! The phone tile's icon: an ace of spades on a round felt tile. Procedural SDF
+//! (rounded-rectangle coverage primitives); no image files ship with the mod.
 
 /// Icon side in pixels; the phone allows up to `ICON_MOST` (512) per side.
 pub const SIDE: u32 = 128;
 
 /// How far inside a rounded rectangle (centre, half size, corner radius) a point is, 0 to 1
-/// at its edge — Game-DeVIce's `inside()`. With half == [r; 2] it is a disc coverage.
+/// at its edge. With half == [r; 2] it is a disc coverage.
 fn inside(p: [f32; 2], c: [f32; 2], half: [f32; 2], r: f32) -> f32 {
     let d: [f32; 2] = std::array::from_fn(|k| ((p[k] - c[k]).abs() - (half[k] - r)).max(0.0));
     (r - d[0].hypot(d[1]) + 0.5).clamp(0.0, 1.0)
@@ -53,7 +52,7 @@ pub fn draw() -> Vec<u8> {
         for j in 0..3 {
             c[j] += ([246.0, 244.0, 234.0][j] - c[j]) * spade;
         }
-        // The round tile mask (Game-DeVIce's discs again).
+        // The round tile mask.
         let a = inside(p, [s / 2.0; 2], [s / 2.0; 2], s / 2.0);
         out.extend([c[0] as u8, c[1] as u8, c[2] as u8, (a * 255.0) as u8]);
     }
