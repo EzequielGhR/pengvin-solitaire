@@ -1,0 +1,23 @@
+pengvin-solitaire
+=================
+
+Copyright of each part stays with its authors. The mod as a whole is free software under the GNU
+General Public License, version 3; see the README's licence section.
+
+crates/pengvin-mod/   PengVIn's crate for native mods (ABI 1.7), GNU GPL version 3 or later,
+                      vendored verbatim from Game-DeVIce by StrawberryEggRoll
+                      https://github.com/StrawberryEggRoll/Game-DeVIce
+
+src/font.rs           The 5x7 dot font, A-Z: copied from Game-DeVIce (GPL-3.0). The four suit
+                      glyphs (spades, hearts, diamonds, clubs) were added in M2, original to this
+                      project.
+
+src/sound.rs          The synthesized cues' shape (pre-generated clips, slot grouping) follows
+                      Game-DeVIce's atm.rs (GPL-3.0); the waveforms are original.
+
+src/icon.rs           The round-tile SDF pattern follows Game-DeVIce's icon.rs (GPL-3.0); the
+                      ace-of-spades geometry is original.
+
+Rules and layout ideas are inspired by solitaire.gg by Kyleu (MIT),
+https://github.com/kyleu/solitaire.gg — nothing is copied from it, only the Klondike rules and
+the Windows-Klondike arrangement were studied while translating them to Rust.
