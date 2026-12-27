@@ -3,7 +3,7 @@
 Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car game's title.
 A native mod (ABI 1.7) written in Rust; see PLAN.md for the plan and AGENTS.md for how we work.
 
-**Status:** M0–M4 landed — playable board, save/resume, stats, title screen, undo. 59 tests green headless.
+**Status:** M0–M5 landed — playable board, save/resume, stats, title screen, undo, sound. 76 tests green headless.
 
 ## Controls
 
@@ -18,7 +18,16 @@ Navigation is the D-pad/arrows; the action buttons map onto a gamepad like this:
 | `PRESS_FIRST` | undo (session-only: empty after a new deal or a resume) | X | □ (Square) |
 | `PRESS_SECOND` | reserved (auto-foundation) | — | — |
 
-On the title screen the same arrows walk NEW GAME / RESUME / STATS, Accept activates, Back closes.
+On the title screen the same arrows walk NEW GAME / RESUME / STATS / SOUND, Accept activates (the
+SOUND row toggles in place, showing its state), Back closes.
+
+## Sound
+
+Five synthesized cues, generated at startup as pure f32 waveforms — no audio files ship with the
+mod: a click per stock draw, a thunk on a legal placement, a buzz on a rejected one, a rising sweep
+when the empty stock recycles the waste, and an arpeggio on the win. The SOUND row on the title
+screen toggles sound on/off; the setting persists across restarts (`settings.txt` under the game's
+data dir). Synth pattern borrowed from Game-DeVIce's `atm.rs` (GPL-3.0, see attribution below).
 
 ## Licence and attribution
 
