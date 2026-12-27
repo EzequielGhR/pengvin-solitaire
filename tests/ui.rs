@@ -5,7 +5,10 @@ use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_FIRST, PRES
 use pengvin_solitaire::game::{Card, Game, Pile, SAVE_VERSION};
 use pengvin_solitaire::saves::Stats;
 use pengvin_solitaire::sound;
-use pengvin_solitaire::ui::{pile_order, slot_rect, title_rows, Cursor, Mode, TitleChoice, Ui, CARD_H, CARD_W, H, W};
+use pengvin_solitaire::ui::{
+    pile_order, slot_rect, title_rows, text_width, Cursor, Mode, TitleChoice, Ui, CARD_H, CARD_W,
+    CENTER_SCALE, EDGE_SCALE, H, RANK_SCALE, W,
+};
 
 /// Card shorthand: suit 0 = spades, 1 = hearts, 2 = diamonds, 3 = clubs; rank 0 = Ace.
 fn c(suit: u8, rank: u8) -> Card {
@@ -102,6 +105,31 @@ fn piles_do_not_overlap_horizontally() {
             assert!(w[1] >= w[0] + CARD_W, "slots overlap: {xs:?}");
         }
     }
+}
+
+// --- M6: card-face glyph scales (PLAN.md §5) ---------------------------------------------------
+
+#[test]
+fn card_glyph_scales_fit_the_card_face() {
+    // Pinned defaults: uniform 1.5x of the M2 scale-2 cards (PLAN.md M6). A follow-up
+    // settings PR may change these; the fit invariants below must keep holding.
+    assert_eq!((RANK_SCALE, EDGE_SCALE, CENTER_SCALE), (3, 3, 3));
+
+    // The widest rank string ("10") and the centre pip fit the 64px face with the
+    // 4px corner margins.
+    assert!(text_width("10", RANK_SCALE) <= CARD_W - 8, "rank fits horizontally");
+    assert!(7 * RANK_SCALE <= CARD_H - 8, "rank fits vertically");
+    assert!(text_width("\u{2660}", CENTER_SCALE) <= CARD_W - 8);
+    assert!(7 * CENTER_SCALE <= CARD_H - 8);
+
+    // The three glyph stacks never overlap vertically: rank (top margin) above the
+    // centre pip, centre pip above the edge suit (bottom margin).
+    let rank_bottom = 4 + 7 * RANK_SCALE;
+    let mid_top = CARD_H / 2 - (7 * CENTER_SCALE) / 2;
+    let mid_bottom = mid_top + 7 * CENTER_SCALE;
+    let edge_top = CARD_H - 4 - 7 * EDGE_SCALE;
+    assert!(rank_bottom < mid_top, "rank clears the centre pip");
+    assert!(mid_bottom < edge_top, "centre pip clears the edge suit");
 }
 
 // --- cursor navigation -------------------------------------------------------------------
