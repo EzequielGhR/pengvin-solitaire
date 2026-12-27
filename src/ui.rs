@@ -12,7 +12,7 @@
 
 use crate::font;
 use crate::game::{Card, Game, Pile};
-use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
+use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_FIRST, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
 
 /// Screen geometry (PLAN.md §3): top row = stock, waste, 4 foundations; below = 7 tableau
 /// columns. Cards are 64x96 with an 8px gutter; the top row is centred, the tableau row spans
@@ -215,7 +215,17 @@ impl Ui {
                     false // nothing carried → default close behaviour
                 }
             }
-            _ => true, // FIRST/SECOND/wheel-adjacent codes: unused in MVP (PLAN.md §3)
+            PRESS_FIRST => {
+                // M4 undo (PLAN.md §5): session-only history in `Game`. No undo while
+                // carrying (Back cancels the carry first); the frozen win screen never
+                // undoes (the `won` branch above swallows it). Empty stack → no-op.
+                if self.carrying.is_none() && self.game.undo() {
+                    // Undo can shrink the pile the cursor sits on: keep idx in range.
+                    self.cursor.idx = self.cursor.idx.min(self.cursor.positions(&self.game).saturating_sub(1));
+                }
+                true
+            }
+            _ => true, // SECOND/wheel-adjacent codes: unused in MVP (PLAN.md §3)
         }
     }
 
