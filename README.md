@@ -1,4 +1,6 @@
 # pengvin-solitaire
+The Car Game can be pretty stressful, with so much there to do, sometimes you just want to relax and let go of all that built up stress.
+So maybe a solitaire app for your phone can help a lot, but remember to take breaks so your character can grab a bite or train.
 
 Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car game's title.
 A native mod (ABI 1.7) written in Rust; see FUTURE.md for what's next and AGENTS.md for how we work.
@@ -65,3 +67,8 @@ Put `target/release/libpengvin_solitaire.so` and `mod.toml` into
   planned and built with a local Qwen4 model: [Qwen4 35B A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B)
   served by LM Studio and driven by the OpenCode coding agent. Full local-AI setup in AGENTS.md.
 - **PengVIn** — the host game this mod runs on (phone app ABI 1.7).
+
+## Open Source
+
+Check out the github repository if you haven't already:
+[PengVIn-Solitaire](https://github.com/EzequielGhR/pengvin-solitaire)
