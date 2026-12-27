@@ -58,6 +58,22 @@ pub struct Game {
     /// Recycling the waste alone does not (the draw that follows it does).
     pub moves: u32,
     seed: u64,
+    /// M4 undo history (PLAN.md §5): a snapshot pushed before every successful `draw`
+    /// (including the waste recycle) and every successful `move_run`. Session-only —
+    /// never persisted, so the save format stays v1; empty after a new deal and after
+    /// a RESUME (`decode`).
+    history: Vec<Snapshot>,
+}
+
+/// One restorable state for the session undo stack (M4): the 13 pile contents plus the
+/// moves counter — exactly the state `undo()` puts back. Not part of the save format.
+#[derive(Clone, Debug)]
+struct Snapshot {
+    stock: Vec<Card>,
+    waste: Vec<Card>,
+    tableau: [Vec<Card>; 7],
+    foundations: [Vec<Card>; 4],
+    moves: u32,
 }
 
 impl Game {
@@ -78,6 +94,7 @@ impl Game {
             foundations: Default::default(),
             moves: 0,
             seed,
+            history: Vec::new(),
         }
     }
 
@@ -86,16 +103,47 @@ impl Game {
         self.seed
     }
 
+    /// Capture the current state for the undo stack (M4). Called only on the paths that
+    /// are about to succeed, so a rejected move never lands on the stack.
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            stock: self.stock.clone(),
+            waste: self.waste.clone(),
+            tableau: self.tableau.clone(),
+            foundations: self.foundations.clone(),
+            moves: self.moves,
+        }
+    }
+
+    /// Session-only undo (M4, PLAN.md §5): restore the state before the last successful
+    /// `draw`/`move_run` — piles and the moves counter exactly as they were. Returns false
+    /// on an empty stack (a no-op). Not persisted: the stack is empty after a new deal
+    /// and after a RESUME (`decode`), so undo never crosses sessions.
+    pub fn undo(&mut self) -> bool {
+        let Some(s) = self.history.pop() else {
+            return false;
+        };
+        self.stock = s.stock;
+        self.waste = s.waste;
+        self.tableau = s.tableau;
+        self.foundations = s.foundations;
+        self.moves = s.moves;
+        true
+    }
+
     /// Draw 1: stock top → waste. If the stock is empty, recycle the waste into the stock
     /// (flipping it preserves the original draw order) and try again — unlimited redeals.
     /// Returns true if the stock or waste changed; false only when both are empty.
+    /// Every successful draw (recycle included) pushes an undo snapshot first (M4).
     pub fn draw(&mut self) -> bool {
-        if let Some(c) = self.stock.pop() {
-            self.waste.push(c);
+        if !self.stock.is_empty() {
+            self.history.push(self.snapshot());
+            self.waste.push(self.stock.pop().expect("stock just checked non-empty"));
             self.moves += 1;
             true
         } else if !self.waste.is_empty() {
             // Flip the waste over: its bottom (first-drawn card) becomes the new stock top.
+            self.history.push(self.snapshot());
             self.stock.extend(self.waste.drain(..).rev());
             true
         } else {
@@ -147,7 +195,8 @@ impl Game {
     ///   ignored).
     /// - Stock/waste are never destinations.
     ///
-    /// Returns false on any illegal move, leaving state and `moves` untouched.
+    /// Returns false on any illegal move, leaving state and `moves` untouched. A successful
+    /// move pushes an undo snapshot first (M4); a rejected one pushes nothing.
     pub fn move_run(&mut self, from: Pile, from_idx: usize, to: Pile) -> bool {
         match to {
             // Foundation: takes exactly one card, the top of the source.
@@ -158,6 +207,7 @@ impl Game {
                 if !self.can_place(card, to) {
                     return false;
                 }
+                self.history.push(self.snapshot());
                 self.pop_top(from);
                 self.foundations[di].push(card);
                 self.moves += 1;
@@ -171,6 +221,7 @@ impl Game {
                 if !self.can_place(run[0], to) {
                     return false;
                 }
+                self.history.push(self.snapshot());
                 match from {
                     Pile::Tableau(i) if i < 7 => self.tableau[i].truncate(from_idx),
                     Pile::Waste => {
@@ -319,6 +370,7 @@ impl Game {
             foundations,
             moves,
             seed: 0,
+            history: Vec::new(), // undo is session-only (M4): a resumed game starts with an empty stack
         })
     }
 }

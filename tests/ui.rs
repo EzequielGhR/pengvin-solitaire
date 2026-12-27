@@ -1,7 +1,7 @@
 //! M2 acceptance tests for the UI layer (PLAN.md §5/§7): layout math, cursor navigation,
 //! press mapping, win freeze, render smoke. All headless — no PengVIn, no game process.
 
-use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
+use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_FIRST, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
 use pengvin_solitaire::game::{Card, Game, Pile, SAVE_VERSION};
 use pengvin_solitaire::saves::Stats;
 use pengvin_solitaire::ui::{pile_order, slot_rect, Cursor, Mode, TitleChoice, Ui, TITLE_ROWS, CARD_H, CARD_W, H, W};
@@ -423,4 +423,158 @@ fn title_and_stats_screens_render_their_own_pictures() {
     ui.render(stats.as_mut_slice().try_into().unwrap());
     assert_ne!(title, stats, "stats screen differs from the title screen");
     assert!(stats.iter().any(|&p| p != 0));
+}
+
+// --- M4: FIRST-press undo (PLAN.md §5) ------------------------------------------------------
+
+#[test]
+fn first_undoes_draws_and_unwinds_to_the_fresh_deal() {
+    let mut ui = Ui::new(1); // this seed deals a 24-card stock
+    let initial = ui.game.encode();
+
+    // Draw five cards, then undo them one press at a time.
+    for _ in 0..5 {
+        ui.press(PRESS_ACCEPT);
+    }
+    assert_eq!(ui.game.waste.len(), 5);
+    assert_eq!(ui.game.moves, 5);
+    for _ in 0..5 {
+        ui.press(PRESS_FIRST);
+    }
+    assert!(ui.game.waste.is_empty());
+    assert_eq!(ui.game.moves, 0);
+    assert_eq!(ui.game.encode(), initial, "undoing every draw restores the fresh deal");
+
+    // Empty stack: FIRST is a consumed no-op, state untouched.
+    ui.press(PRESS_FIRST);
+    assert_eq!(ui.game.encode(), initial);
+
+    // Wheel draws are undoable too (they go through the same engine path).
+    ui.wheel(2);
+    assert_eq!(ui.game.waste.len(), 2);
+    ui.press(PRESS_FIRST);
+    assert_eq!(ui.game.waste.len(), 1);
+    ui.press(PRESS_FIRST);
+    assert!(ui.game.waste.is_empty());
+}
+
+#[test]
+fn first_undoes_a_tableau_move_and_keeps_the_cursor_in_range() {
+    // T0: 7♠ 6♥ 5♠ (liftable run). T1: 8♦ (red 8 accepts a black 7).
+    let tab: [&[Card]; 7] = [
+        &[c(0, 6), c(1, 5), c(0, 4)],
+        &[c(2, 7)],
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ];
+    let mut ui = ui_with(crafted(tab, Default::default(), &[]));
+    let initial = ui.game.encode();
+
+    // Lift the whole run and place it on T1.
+    goto(&mut ui, Pile::Tableau(0));
+    ui.press(PRESS_DOWN); // idx 0: the bottom of the run
+    ui.press(PRESS_ACCEPT); // lift
+    goto(&mut ui, Pile::Tableau(1));
+    ui.press(PRESS_ACCEPT); // place: 8♦ 7♠ 6♥ 5♠
+    assert_eq!(ui.game.tableau[1].len(), 4);
+    assert_eq!(ui.game.moves, 1);
+    assert_eq!(ui.cursor.idx, 3, "the follow-the-move cursor sits on the pile top");
+
+    // FIRST undoes the move: T1 shrinks back under the cursor — idx must stay in range.
+    ui.press(PRESS_FIRST);
+    assert_eq!(ui.game.encode(), initial, "undo restores both piles and un-counts the move");
+    assert_eq!(ui.cursor.pile, Pile::Tableau(1));
+    assert_eq!(ui.cursor.idx, 0, "undo shrank the cursor's pile: idx clamped into range");
+    ui.press(PRESS_DOWN); // the 1-card pile wraps to itself, no panic
+    assert_eq!(ui.cursor.idx, 0);
+}
+
+#[test]
+fn first_is_a_no_op_while_carrying() {
+    // T0: 7♠ 6♥ 5♠. T1: 8♦. Lift the run, then FIRST: no undo happens.
+    let tab: [&[Card]; 7] = [
+        &[c(0, 6), c(1, 5), c(0, 4)],
+        &[c(2, 7)],
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ];
+    let mut ui = ui_with(crafted(tab, Default::default(), &[]));
+
+    goto(&mut ui, Pile::Tableau(0));
+    ui.press(PRESS_DOWN); // idx 0
+    ui.press(PRESS_ACCEPT); // lift the run
+    assert_eq!(ui.carrying, Some((Pile::Tableau(0), 0)));
+    let before = ui.game.encode();
+
+    ui.press(PRESS_FIRST); // blocked while carrying
+    assert_eq!(ui.carrying, Some((Pile::Tableau(0), 0)), "the carry survives");
+    assert_eq!(ui.game.encode(), before, "no undo while carrying");
+
+    // Back cancels the carry, and only then does FIRST undo — but there is nothing to
+    // undo yet (the carry was never placed), so the stack is still empty.
+    ui.press(PRESS_BACK);
+    assert!(ui.carrying.is_none());
+    ui.press(PRESS_FIRST);
+    assert_eq!(ui.game.encode(), before);
+}
+
+#[test]
+fn first_is_a_no_op_on_the_frozen_win_screen() {
+    let mut ui = ui_with(win_fixture());
+    for target in [Pile::Foundation(3), Pile::Foundation(2), Pile::Foundation(1), Pile::Foundation(0)] {
+        goto(&mut ui, Pile::Stock);
+        ui.press(PRESS_ACCEPT); // draw
+        goto(&mut ui, Pile::Waste);
+        ui.press(PRESS_ACCEPT); // lift the king
+        goto(&mut ui, target);
+        ui.press(PRESS_ACCEPT); // place
+    }
+    assert!(ui.won);
+    let before = ui.game.encode();
+
+    // Frozen board: FIRST is swallowed like every other non-Back press — no undo after a win.
+    for _ in 0..3 {
+        assert!(ui.press(PRESS_FIRST));
+    }
+    assert_eq!(ui.game.encode(), before, "the win screen never undoes");
+    assert!(ui.won);
+}
+
+#[test]
+fn first_is_a_no_op_after_resume_until_new_moves_are_made() {
+    // Undo is session-only (PLAN.md M4): a resumed game (decode) starts with an empty
+    // stack, so the first FIRST does nothing; fresh moves are undoable again.
+    let tab: [&[Card]; 7] = [
+        &[c(0, 6)],
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ];
+    let mut ui = ui_with(crafted(tab, Default::default(), &[]));
+    let resumed = ui.game.encode();
+
+    ui.press(PRESS_FIRST);
+    assert_eq!(ui.game.encode(), resumed, "no undo history crosses the resume");
+
+    // A fresh draw is undoable again.
+    goto(&mut ui, Pile::Stock);
+    ui.press(PRESS_ACCEPT);
+    assert_eq!(ui.game.moves, 1);
+    ui.press(PRESS_FIRST);
+    assert_eq!(ui.game.moves, 0);
+    assert_eq!(ui.game.encode(), resumed);
+
+    // FIRST on the title screen is likewise a consumed no-op (undo is board-only).
+    ui.mode = Mode::Title;
+    assert!(ui.press(PRESS_FIRST));
+    assert_eq!(ui.mode, Mode::Title);
 }
