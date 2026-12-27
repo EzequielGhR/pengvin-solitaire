@@ -21,10 +21,10 @@ cargo build --release
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-cp target/release/libpengvin_solitaire.so mod.toml README.md NOTICE.txt LICENSE "$stage"/
+cp -t "$stage"/ -R target/release/libpengvin_solitaire.so mod.toml README.md NOTICE.txt LICENSE images/
 
 mkdir -p dist
 out="dist/pengvin-solitaire-v${version}.tar.gz"
 tar czf "$out" -C "$stage" \
-    libpengvin_solitaire.so mod.toml README.md NOTICE.txt LICENSE
+    libpengvin_solitaire.so mod.toml README.md NOTICE.txt LICENSE images/
 echo "wrote $out"

@@ -7,6 +7,14 @@ A native mod (ABI 1.7) written in Rust; see FUTURE.md for what's next and AGENTS
 
 **Status:** released (v1.0.0) — playable board, save/resume, stats, title screen, undo, sound, tile icon. 83 tests green headless.
 
+## Screenshots
+
+| The phone app with its icon | The app main screen | Cursor hovering a card | Cursor hovering multiple cards | A card selected |
+|---|---|---|---|---|
+| <img src="images/ps_phone.png" width="160" alt="The phone's home screen with the Solitaire tile among the other apps"> | <img src="images/ps_home.png" width="160" alt="The title screen: SOLITAIRE with NEW GAME, RESUME, STATS and SOUND rows"> | <img src="images/ps_hover.png" width="160" alt="The board with the amber cursor on a single card"> | <img src="images/ps_hover_mult.png" width="160" alt="The board with the amber cursor on a run of cards"> | <img src="images/ps_sel.png" width="160" alt="The board with a picked-up card highlighted blue"> |
+
+The cursor is amber while browsing and blue while a run is in hand, so the carry state reads at a glance.
+
 ## Controls
 
 Navigation is the D-pad/arrows; the action buttons map onto a gamepad like this:
