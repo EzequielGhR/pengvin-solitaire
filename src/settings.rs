@@ -1,5 +1,5 @@
-//! M5 settings (PLAN.md §5): a tiny settings file under `host.data_dir()` — today just the
-//! sound toggle (`sound: bool`; M6 will add the camera-zoom step). Same posture as
+//! Settings: a tiny settings file under `host.data_dir()` — today just the
+//! sound toggle (`sound: bool`). Same posture as
 //! `saves.rs`: plain whitespace-separated text, no serde; missing or corrupt → the caller
 //! falls back to defaults and logs, never a panic.
 //!
@@ -17,9 +17,9 @@ fn path(dir: &str, name: &str) -> PathBuf {
     PathBuf::from(dir).join(name)
 }
 
-/// M5 settings: sound on/off today; M6 adds the camera-zoom step. `Default` is the
-/// fallback for a missing or corrupt file — sound starts **on** (the M5 acceptance tour
-/// toggles it off and back on, and a first run should make noise).
+/// Settings: sound on/off today. `Default` is the
+/// fallback for a missing or corrupt file — sound starts **on** (a first run should make
+/// noise).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub sound_on: bool,
@@ -34,7 +34,7 @@ impl Default for Settings {
 impl Settings {
     /// Format v1: two whitespace-separated tokens — the version digit, then the sound
     /// flag (`1` on, `0` off). The leading version digit lets future fields migrate
-    /// (same idea as the save format, PLAN.md §5 M3).
+    /// (same idea as the save format).
     fn encode(&self) -> String {
         format!("1 {}\n", u8::from(self.sound_on))
     }
@@ -51,7 +51,7 @@ impl Settings {
 }
 
 /// Write the settings to `<dir>/settings.txt`, replacing any previous content. One small
-/// sync write on the caller's thread — same cost class as the save file (PLAN.md §4).
+/// sync write on the caller's thread — same cost class as the save file.
 pub fn save_settings(dir: &str, st: &Settings) -> std::io::Result<()> {
     fs::write(path(dir, SETTINGS_FILE), st.encode())
 }

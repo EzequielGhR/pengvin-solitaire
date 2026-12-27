@@ -51,7 +51,7 @@ pub fn glyph(c: char) -> [u8; 7] {
         '/' => [1, 1, 2, 4, 8, 16, 16],
         '+' => [0, 4, 4, 31, 4, 4, 0],
         '&' => [12, 18, 20, 8, 21, 18, 13],
-        // Suit glyphs (M2, PLAN.md §3): card-suit stand-ins, same 5x7 grid as the letters.
+        // Suit glyphs: card-suit stand-ins, same 5x7 grid as the letters.
         // The vendored copy above is untouched; these four are our extension.
         '\u{2660}' => [4, 14, 31, 31, 21, 4, 14], // ♠ spades
         '\u{2665}' => [10, 31, 31, 31, 14, 4, 0], // ♥ hearts
@@ -67,8 +67,8 @@ mod tests {
 
     #[test]
     fn suit_glyphs_have_the_expected_bitmaps() {
-        // Pinned so a stray edit shows up; these are M2 additions, not part of the
-        // vendored Game-DeVIce font.
+        // Pinned so a stray edit shows up; these are original additions, not part of the
+        // vendored font.
         assert_eq!(glyph('\u{2660}'), [4, 14, 31, 31, 21, 4, 14], "spades");
         assert_eq!(glyph('\u{2665}'), [10, 31, 31, 31, 14, 4, 0], "hearts");
         assert_eq!(glyph('\u{2666}'), [4, 14, 31, 31, 14, 4, 0], "diamonds");

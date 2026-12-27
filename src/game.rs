@@ -1,20 +1,20 @@
-//! Pure Klondike engine, draw 1 (PLAN.md §3). No pengvin imports, no IO — the rules live
+//! Pure Klondike engine, draw 1. No pengvin imports, no IO — the rules live
 //! here and nowhere else, so `tests/game.rs` can exercise them headless.
 //!
 //! Card numbering: `Card(c)`, `0..51`, suit = c / 13, rank = c % 13 (0 = Ace .. 12 = King).
 //! Suit order is 0 = spades, 1 = hearts, 2 = diamonds, 3 = clubs (black, red, red, black) —
 //! a rendering concern only; the rules just compare ranks and colors.
 //!
-//! Face-down cards: standard Klondike (solitaire.gg's `Klondike` ruleset, Windows deals) has
+//! Face-down cards: standard Klondike (Windows deals) has
 //! **no** face-down tableau cards — every tableau card is visible from the deal. So
 //! "auto-flip of exposed cards" is vacuous here: removing cards never exposes anything new.
 //! Pile tops are the last element of each `Vec`; the stock draws from its back.
 
 use crate::rng::Rng;
 
-/// Save format version (PLAN.md M3): the leading digit of every save. Bump when the layout
-/// changes; `decode` rejects any other version, so a future format can migrate or fall back
-/// to a fresh game (PLAN.md §6 risk 5).
+/// Save format version: the leading digit of every save. Bump when the layout
+/// changes; `decode` rejects any other version, so a future format can migrate or
+/// fall back to a fresh game.
 pub const SAVE_VERSION: u32 = 1;
 
 /// One card, `0..51`. suit = c / 13, rank = c % 13 (0 = Ace .. 12 = King).
@@ -58,14 +58,14 @@ pub struct Game {
     /// Recycling the waste alone does not (the draw that follows it does).
     pub moves: u32,
     seed: u64,
-    /// M4 undo history (PLAN.md §5): a snapshot pushed before every successful `draw`
+    /// Undo history: a snapshot pushed before every successful `draw`
     /// (including the waste recycle) and every successful `move_run`. Session-only —
     /// never persisted, so the save format stays v1; empty after a new deal and after
     /// a RESUME (`decode`).
     history: Vec<Snapshot>,
 }
 
-/// One restorable state for the session undo stack (M4): the 13 pile contents plus the
+/// One restorable state for the session undo stack: the 13 pile contents plus the
 /// moves counter — exactly the state `undo()` puts back. Not part of the save format.
 #[derive(Clone, Debug)]
 struct Snapshot {
@@ -103,7 +103,7 @@ impl Game {
         self.seed
     }
 
-    /// Capture the current state for the undo stack (M4). Called only on the paths that
+    /// Capture the current state for the undo stack. Called only on the paths that
     /// are about to succeed, so a rejected move never lands on the stack.
     fn snapshot(&self) -> Snapshot {
         Snapshot {
@@ -115,7 +115,7 @@ impl Game {
         }
     }
 
-    /// Session-only undo (M4, PLAN.md §5): restore the state before the last successful
+    /// Session-only undo: restore the state before the last successful
     /// `draw`/`move_run` — piles and the moves counter exactly as they were. Returns false
     /// on an empty stack (a no-op). Not persisted: the stack is empty after a new deal
     /// and after a RESUME (`decode`), so undo never crosses sessions.
@@ -134,7 +134,7 @@ impl Game {
     /// Draw 1: stock top → waste. If the stock is empty, recycle the waste into the stock
     /// (flipping it preserves the original draw order) and try again — unlimited redeals.
     /// Returns true if the stock or waste changed; false only when both are empty.
-    /// Every successful draw (recycle included) pushes an undo snapshot first (M4).
+    /// Every successful draw (recycle included) pushes an undo snapshot first.
     pub fn draw(&mut self) -> bool {
         if !self.stock.is_empty() {
             self.history.push(self.snapshot());
@@ -196,7 +196,7 @@ impl Game {
     /// - Stock/waste are never destinations.
     ///
     /// Returns false on any illegal move, leaving state and `moves` untouched. A successful
-    /// move pushes an undo snapshot first (M4); a rejected one pushes nothing.
+    /// move pushes an undo snapshot first; a rejected one pushes nothing.
     pub fn move_run(&mut self, from: Pile, from_idx: usize, to: Pile) -> bool {
         match to {
             // Foundation: takes exactly one card, the top of the source.
@@ -289,7 +289,7 @@ impl Game {
         self.foundations.iter().map(Vec::len).sum::<usize>() == 52
     }
 
-    /// Save format v1 (M3): whitespace-separated tokens — a leading version digit, the move
+    /// Save format v1: whitespace-separated tokens — a leading version digit, the move
     /// counter, 13 pile lengths (stock, waste, tableau 0..6, foundations 0..3), then the 52
     /// card indices in the same pile order: 67 tokens total.
     pub fn encode(&self) -> String {
@@ -370,7 +370,7 @@ impl Game {
             foundations,
             moves,
             seed: 0,
-            history: Vec::new(), // undo is session-only (M4): a resumed game starts with an empty stack
+            history: Vec::new(), // undo is session-only: a resumed game starts with an empty stack
         })
     }
 }

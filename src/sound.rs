@@ -1,6 +1,6 @@
-//! M5 sound (PLAN.md §5): synthesized audio cues — pure f32 waveform generators, no audio
+//! Sound: synthesized audio cues — pure f32 waveform generators, no audio
 //! files. Each [`Event`] maps to one clip, generated once at init by `lib.rs` and played via
-//! `host.audio().play_pcm`. The synth follows Game-DeVIce's `atm.rs` pattern: square-wave
+//! `host.audio().play_pcm`. The synth: square-wave
 //! notes with soft edges and a decay envelope, geometric pitch sweeps, mixed voices.
 //!
 //! This module is pure DSP over plain Rust (no pengvin imports, no IO), so `tests/sound.rs`
@@ -26,7 +26,7 @@ pub enum Event {
 /// `Event as usize`.
 pub const EVENTS: [Event; 5] = [Event::Draw, Event::Place, Event::Invalid, Event::Recycle, Event::Win];
 
-/// Sample rate for every clip (mono f32, in [-1, 1]); same as Game-DeVIce's `atm.rs`.
+/// Sample rate for every clip (mono f32, in [-1, 1]).
 pub const RATE: u32 = 44_100;
 
 /// Number of samples in `ms` milliseconds at [`RATE`].
@@ -72,7 +72,7 @@ fn sine_voice(notes: &[(f32, u32)], gain: f32) -> Vec<f32> {
 }
 
 /// A glide from `from` to `to` Hz over `ms` milliseconds: short square notes stepping the
-/// pitch geometrically (Game-DeVIce's `atm.rs` sweep, retuned for the recycle cue).
+/// pitch geometrically (retuned for the recycle cue).
 fn sweep(from: f32, to: f32, ms: u32, gain: f32) -> Vec<f32> {
     let steps = (ms / 12).max(1);
     let notes: Vec<(f32, u32)> = (0..steps)
@@ -97,7 +97,7 @@ pub fn clip(e: Event) -> Vec<f32> {
         Event::Draw => voice(&[(1175.0, 28)], 0.5, 0.07),
         // A low soft thud when a card or run lands.
         Event::Place => sine_voice(&[(196.0, 80)], 0.12),
-        // The rejected-move buzz: two low bursts with a rest between (Game-DeVIce's "No").
+        // The rejected-move buzz: two low bursts with a rest between.
         Event::Invalid => voice(&[(185.0, 90), (0.0, 30), (185.0, 140)], 0.25, 0.09),
         // The waste sweeping back into the stock: an rising glide.
         Event::Recycle => sweep(330.0, 1760.0, 500, 0.08),

@@ -1,4 +1,4 @@
-//! M1 acceptance tests over the pure Klondike engine (PLAN.md §5). No PengVIn, no game
+//! Acceptance tests over the pure Klondike engine. No PengVIn, no game
 //! process: everything runs headless via `cargo test`.
 
 use pengvin_solitaire::game::{Card, Game, Pile, SAVE_VERSION};
@@ -118,7 +118,7 @@ fn draw_1_with_unlimited_recycling() {
     assert!(g.draw(), "recycle works again — unlimited redeals");
 }
 
-// --- session undo (M4, PLAN.md §5) ---------------------------------------------------------
+// --- session undo ------------------------------------------------------------------------------------
 
 /// Count how many `undo()` calls succeed before the stack runs dry (the stack depth).
 fn undo_depth(g: &mut Game) -> usize {
@@ -260,7 +260,7 @@ fn rejected_moves_never_land_on_the_undo_stack() {
 
 #[test]
 fn undo_stack_is_empty_after_decode() {
-    // Undo is session-only (PLAN.md M4): a resumed game starts with an empty stack, so
+    // Undo is session-only: a resumed game starts with an empty stack, so
     // FIRST after a RESUME is a no-op until the player makes new moves.
     let mut g = Game::new(5);
     assert!(g.draw());
@@ -527,7 +527,7 @@ fn encode_decode_round_trips_a_mid_game_state() {
     assert_eq!(decoded.waste, g.waste);
     assert_eq!(decoded.tableau, g.tableau);
     assert_eq!(decoded.foundations, g.foundations);
-    assert_eq!(decoded.moves, g.moves, "the move counter survives the round-trip (M3 resume)");
+    assert_eq!(decoded.moves, g.moves, "the move counter survives the round-trip");
     assert_eq!(decoded.seed(), 0, "the seed is not part of the save format");
 }
 
@@ -544,7 +544,7 @@ fn decode_rejects_malformed_saves() {
     assert!(Game::decode(&good.replace(' ', "  \t ")).is_some(), "whitespace is fine");
     assert!(Game::decode(&tokens[..66].join(" ")).is_none(), "66 tokens (one card short)");
     assert!(Game::decode(&tokens[..].join(" ")).is_some(), "67 tokens");
-    // Unknown version: a future format must not decode as v1 (PLAN.md §6 risk 5).
+    // Unknown version: a future format must not decode as v1.
     let mut bad = tokens.clone();
     bad[0] = "2";
     assert!(Game::decode(&bad.join(" ")).is_none(), "version 2 is not this format");
@@ -570,7 +570,7 @@ fn decode_rejects_malformed_saves() {
 
 #[test]
 fn game_rs_has_zero_pengvin_imports() {
-    // PLAN.md §5: `game.rs` is pure — the engine must compile standalone, with no path
+    // `game.rs` is pure — the engine must compile standalone, with no path
     // to the phone API. Enforced here so a stray `use pengvin_mod` cannot slip in.
     let src = include_str!("../src/game.rs");
     assert!(!src.contains("pengvin_mod"), "game.rs must not reference the mod crate");

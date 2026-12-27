@@ -1,4 +1,4 @@
-//! Seeded deterministic RNG for deals: xorshift64* (PLAN.md §3). Pure — no pengvin imports, no IO.
+//! Seeded deterministic RNG for deals: xorshift64*. Pure — no pengvin imports, no IO.
 //!
 //! Same seed always produces the same deal, which is what makes the seeded fixtures in
 //! `tests/game.rs` and the save-format round-trip tests meaningful.

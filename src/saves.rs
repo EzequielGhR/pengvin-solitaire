@@ -1,4 +1,4 @@
-//! M3 persistence (PLAN.md §5): one save file (the game state) + one stats file under
+//! Persistence: one save file (the game state) + one stats file under
 //! `host.data_dir()`. Plain whitespace-separated text, no serde — the save format itself
 //! lives in `Game::encode`/`decode` (versioned, format v1 = 67 tokens).
 //!
@@ -20,19 +20,19 @@ fn path(dir: &str, name: &str) -> PathBuf {
 }
 
 /// Write the game to `<dir>/save.txt`. One small sync write on the caller's thread is
-/// fine at this size (PLAN.md §4); a hiccup here would move to a write-behind thread.
+/// fine at this size; a hiccup here would move to a write-behind thread.
 pub fn save_game(dir: &str, g: &Game) -> std::io::Result<()> {
     fs::write(path(dir, SAVE_FILE), g.encode())
 }
 
 /// Read `<dir>/save.txt` back. `None` when missing, truncated, or malformed — including
-/// a version digit this build doesn't know (PLAN.md §6 risk 5: the caller falls back to
-/// a fresh game and logs it).
+/// a version digit this build doesn't know: the caller falls back to a fresh game and
+/// logs it.
 pub fn load_game(dir: &str) -> Option<Game> {
     Game::decode(&fs::read_to_string(path(dir, SAVE_FILE)).ok()?)
 }
 
-/// M3 stats (PLAN.md §5): games played (fresh deals), wins, and the best (lowest) move
+/// Stats: games played (fresh deals), wins, and the best (lowest) move
 /// count among wins. `best_moves == 0` means "no wins yet" — a won game always has moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Stats {
@@ -128,7 +128,7 @@ mod tests {
         assert_eq!(loaded.waste, g.waste);
         assert_eq!(loaded.tableau, g.tableau);
         assert_eq!(loaded.foundations, g.foundations);
-        assert_eq!(loaded.moves, g.moves, "the move counter resumes exactly (M3 acceptance)");
+        assert_eq!(loaded.moves, g.moves, "the move counter resumes exactly");
     }
 
     #[test]

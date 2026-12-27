@@ -1,9 +1,9 @@
 # pengvin-solitaire
 
 Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car game's title.
-A native mod (ABI 1.7) written in Rust; see PLAN.md for the plan and AGENTS.md for how we work.
+A native mod (ABI 1.7) written in Rust; see FUTURE.md for what's next and AGENTS.md for how we work.
 
-**Status:** M0–M7 landed — playable board, save/resume, stats, title screen, undo, sound, tile icon. 83 tests green headless.
+**Status:** released (v1.0.0) — playable board, save/resume, stats, title screen, undo, sound, tile icon. 83 tests green headless.
 
 ## Controls
 

@@ -1,8 +1,7 @@
 # AGENTS.md — Working Agreement
 
 Ground rules for agent + human collaboration on this repo.
-**PLAN.md** (`/home/zeke/.opencode/plan/pengvin-solitaire/PLAN.md`, copied to repo root in step 1)
-describes *what* we build; this file describes *how* we work.
+**FUTURE.md** tracks *what* comes next; this file describes *how* we work.
 Changes to this file go through the same review process as any other change.
 
 ## Ownership
@@ -58,17 +57,15 @@ Changes to this file go through the same review process as any other change.
 - Every new feature includes tests in the same unit of work.
 - The agent runs tests before declaring a unit ready: at minimum
   `cargo test --release`, plus targeted filters for the new code.
-- Tests must run **without the game**: `src/game.rs` is pure (PLAN.md §3), and
-  no test may require PengVIn, the `.so`, or a running title. Live-game checks
-  are manual acceptance per milestone (PLAN.md §5), never automated tests.
+- Tests must run **without the game**: `src/game.rs` is pure, and no test may
+  require PengVIn, the `.so`, or a running title. Live-game checks are manual
+  acceptance, never automated tests.
 
 ## 6. Source references are absolute
 
-- When the agent cites or copies from another project (Game-DeVIce,
-  solitaire.gg), it uses the full realpaths listed in PLAN.md §0, so any agent
-  can find them without guessing folder layout. Copied files keep their origin
-  noted (PLAN.md §0 table + a `NOTICE`-style attribution in the README, as
-  Game-DeVIce does).
+- Copied or borrowed parts keep their origin noted in README.md's licence and
+  attribution sections and in NOTICE.txt; those are the canonical record and
+  must stay up to date with every change that adds a borrowed part.
 
 ## 7. PR descriptions
 

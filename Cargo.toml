@@ -1,5 +1,6 @@
-# Klondike solitaire (draw 1) as an app on the in-game PengVIn phone. GPL-3.0-only, like Game-DeVIce,
-# because crates/pengvin-mod and src/font.rs come from it. See PLAN.md.
+# Klondike solitaire (draw 1) as an app on the in-game PengVIn phone. GPL-3.0-only,
+# because crates/pengvin-mod and src/font.rs are vendored from a GPL-3.0 project
+# (see README.md + NOTICE.txt for attribution).
 [package]
 name = "pengvin-solitaire"
 version = "0.1.0"
@@ -8,7 +9,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [lib]
-# cdylib for the shipped .so; rlib so tests/*.rs and `cargo test` can link the crate (PLAN.md §2).
+# cdylib for the shipped .so; rlib so tests/*.rs and `cargo test` can link the crate.
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

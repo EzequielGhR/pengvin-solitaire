@@ -1,4 +1,4 @@
-//! M2 acceptance tests for the UI layer (PLAN.md §5/§7): layout math, cursor navigation,
+//! Acceptance tests for the UI layer: layout math, cursor navigation,
 //! press mapping, win freeze, render smoke. All headless — no PengVIn, no game process.
 
 use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_FIRST, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
@@ -63,7 +63,7 @@ fn ui_with(game: Game) -> Ui {
     }
 }
 
-/// A `Ui` sitting on the title screen (M3 entry point).
+/// A `Ui` sitting on the title screen (the entry point).
 fn ui_at_title() -> Ui {
     let mut ui = ui_with(Game::new(42));
     ui.mode = Mode::Title;
@@ -81,7 +81,7 @@ fn goto(ui: &mut Ui, target: Pile) {
     panic!("cursor never reached {target:?}");
 }
 
-// --- layout math (PLAN.md §7: rects fit 512x1024, no overlap) -------------------------------
+// --- layout math (rects fit 512x1024, no overlap) ------------------------------------------------------
 
 #[test]
 fn layout_fits_the_screen() {
@@ -107,11 +107,11 @@ fn piles_do_not_overlap_horizontally() {
     }
 }
 
-// --- M6: card-face glyph scales (PLAN.md §5) ---------------------------------------------------
+// --- card-face glyph scales -----------------------------------------------------------------------------------
 
 #[test]
 fn card_glyph_scales_fit_the_card_face() {
-    // Pinned defaults: uniform 1.5x of the M2 scale-2 cards (PLAN.md M6). A follow-up
+    // Pinned defaults: uniform 1.5x of the original scale-2 cards. A follow-up
     // settings PR may change these; the fit invariants below must keep holding.
     assert_eq!((RANK_SCALE, EDGE_SCALE, CENTER_SCALE), (3, 3, 3));
 
@@ -303,7 +303,7 @@ fn winning_game_freezes_input_and_paints_the_win_screen() {
     assert!(vwin.iter().any(|&p| p != 0));
 }
 
-// --- render smoke (PLAN.md §7: fills the buffer, changes when state changes) ----------------------
+// --- render smoke (fills the buffer, changes when state changes) ---------------------------------------------
 
 #[test]
 fn render_fills_the_buffer_and_changes_with_state() {
@@ -358,7 +358,7 @@ fn carrying_turns_the_cursor_blue() {
     assert_eq!(idle, again);
 }
 
-// --- M3: title screen, stats screen, resume wiring seams ----------------------------------------
+// --- title screen, stats screen, resume wiring seams ----------------------------------------------------------------
 
 #[test]
 fn title_screen_navigates_and_choices_route_to_lib() {
@@ -372,7 +372,7 @@ fn title_screen_navigates_and_choices_route_to_lib() {
     ui.press(PRESS_DOWN);
     assert_eq!(ui.title_sel, 2);
     ui.press(PRESS_DOWN);
-    assert_eq!(ui.title_sel, 3, "the SOUND row is fourth (M5)");
+    assert_eq!(ui.title_sel, 3, "the SOUND row is fourth");
     ui.press(PRESS_DOWN);
     assert_eq!(ui.title_sel, 0, "the row list wraps");
     ui.press(PRESS_UP);
@@ -460,7 +460,7 @@ fn title_and_stats_screens_render_their_own_pictures() {
     assert!(stats.iter().any(|&p| p != 0));
 }
 
-// --- M4: FIRST-press undo (PLAN.md §5) ------------------------------------------------------
+// --- FIRST-press undo ----------------------------------------------------------------------------------------------------
 
 #[test]
 fn first_undoes_draws_and_unwinds_to_the_fresh_deal() {
@@ -583,7 +583,7 @@ fn first_is_a_no_op_on_the_frozen_win_screen() {
 
 #[test]
 fn first_is_a_no_op_after_resume_until_new_moves_are_made() {
-    // Undo is session-only (PLAN.md M4): a resumed game (decode) starts with an empty
+    // Undo is session-only: a resumed game (decode) starts with an empty
     // stack, so the first FIRST does nothing; fresh moves are undoable again.
     let tab: [&[Card]; 7] = [
         &[c(0, 6)],
@@ -614,7 +614,7 @@ fn first_is_a_no_op_after_resume_until_new_moves_are_made() {
     assert_eq!(ui.mode, Mode::Title);
 }
 
-// --- M5: sound cues (PLAN.md §5) -----------------------------------------------------------------
+// --- sound cues --------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn sound_row_toggles_in_place_and_raises_the_edge() {

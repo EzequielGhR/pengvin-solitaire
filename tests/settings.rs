@@ -1,4 +1,4 @@
-//! M5 acceptance tests for the settings layer (PLAN.md §5): the sound toggle persists
+//! Acceptance tests for the settings layer: the sound toggle persists
 //! across app restarts (the file is the bridge, like the save and stats files), and
 //! missing/corrupt settings fall back to defaults instead of panicking.
 //! Headless: temp directories only, no PengVIn process (AGENTS.md §5).
@@ -35,7 +35,7 @@ impl Drop for TempDir {
 
 #[test]
 fn the_sound_toggle_persists_across_restarts() {
-    // M5 acceptance: muting works and the setting survives — session 1 mutes, the file is
+    // Muting works and the setting survives — session 1 mutes, the file is
     // the bridge, session 2 comes up muted; unmuting in session 2 sticks too.
     let dir = TempDir::new("settings");
 
@@ -56,7 +56,7 @@ fn the_sound_toggle_persists_across_restarts() {
 
 #[test]
 fn corrupt_settings_fall_back_instead_of_panicking() {
-    // Same posture as the save/stats files (PLAN.md §6 risk 5): garbage → None → the
+    // Same posture as the save/stats files: garbage → None → the
     // caller uses defaults and logs. The fallback is per-call, not sticky.
     let dir = TempDir::new("corrupt");
     assert!(settings::load_settings(dir.path()).is_none(), "no settings file yet");
