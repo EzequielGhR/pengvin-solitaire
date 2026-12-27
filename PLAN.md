@@ -4,7 +4,7 @@ Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car 
 Written in Rust as a native PengVIn mod (ABI 1.7), depending on the `pengvin-mod` crate
 copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout ideas only, no code copied.
 
-**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 landed + live-accepted (2026-12-26); M3 landed + live-accepted (2026-12-26); M4 landed + live-accepted (2026-12-26); M5 landed + live-accepted (2026-12-27). Rev 9 (2026-12-27): M5 landed — synthesized sound cues, settings file, SOUND title row. M6–M7 (camera zoom, tile icon) implementation pending.
+**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 landed + live-accepted (2026-12-26); M3 landed + live-accepted (2026-12-26); M4 landed + live-accepted (2026-12-26); M5 landed + live-accepted (2026-12-27); M6 landed + live-accepted (2026-12-27). Rev 10 (2026-12-27): M6 landed + live-accepted — card glyph sizes bumped to uniform 1.5x (rank/edge/centre scale 2→3) in place of camera zoom; scrolling-viewport fallback rejected by the human; native-hash camera probe deferred to backlog. M7 (tile icon) implementation pending.
 
 **Revision history:**
 - Rev 1: initial formalization.
@@ -38,6 +38,10 @@ copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout 
   on/off, versioned, missing/corrupt → defaults), wiring (`ui.rs` queues cues from press outcomes;
   `lib.rs` pre-generates the clips at init and plays them via `host.audio().play_pcm`; SOUND row on
   the title screen toggles and persists). 76 tests green headless. See §5 M5.
+- Rev 10: M6 landed + live-accepted — card-face glyph sizes bumped to uniform 1.5x
+  (`RANK_SCALE`/`EDGE_SCALE`/`CENTER_SCALE` = 3 in `ui.rs`) in place of the planned camera zoom;
+  scrolling-viewport fallback rejected by the human; native-hash probe deferred to M8 backlog;
+  glyph-scale settings row is an M8 candidate. 77 tests green headless. See §5 M6.
 
 ## 0. Reference files (full paths — check them directly, do not assume location)
 
@@ -90,8 +94,7 @@ pengvin-solitaire/
 │   ├── font.rs               # 5×7 dot font (copied from Game-DeVIce) + suit glyph bitmaps
 │   ├── saves.rs              # save/resume + stats files under host.data_dir()
 │   ├── sound.rs              # M5: pure f32 waveform generators — synth cues, no audio files
-│   ├── settings.rs           # M5/M6: settings file (sound on/off, zoom step) under host.data_dir()
-│   ├── camzoom.rs            # M6: native-hash camera probe + zoom steps (live-verified, §6 risk 9)
+│   ├── settings.rs           # M5: settings file (sound on/off) under host.data_dir(); glyph-scale row an M8 candidate
 │   └── icon.rs               # M7: procedural tile icon (Game-DeVIce's round-tile SDF pattern)
 └── tests/
     ├── game.rs               # integration tests over the pure engine (seeded deals, save round-trip)
@@ -101,8 +104,9 @@ pengvin-solitaire/
 ```
 
 Not needed (deliberately excluded, unlike Game-DeVIce): emulator cores, `phoneswap.rs`,
-hand poses, link cable, VISE. Zoom returns as M6 (camera zoom, Game-DeVIce style, §5). If any of
-the others come back later, they are separate milestones.
+hand poses, link cable, VISE, `camzoom.rs` (M6 resolved via card glyph sizes in `ui.rs`, §5 — the
+native-hash camera probe is M8 backlog if glyph size ever proves insufficient). If any of the
+others come back later, they are separate milestones.
 
 **`crate-type` note (Rev 2):** Game-DeVIce ships `crate-type = ["cdylib"]` only, which leaves
 `tests/*.rs` integration tests unable to import the crate ("unresolved or unlinked crate"; verified
@@ -305,7 +309,8 @@ Synthesized audio, Game-DeVIce's `atm.rs` pattern: a pure `sound.rs` generates f
 (draw click, place thunk, invalid buzz, recycle sweep, win arpeggio), pre-generated once at init and
 played via `host.audio().play_pcm` on a clip slot; skipped when sound is off. `ui.rs` emits sound
 events from press outcomes; `lib.rs` drains them and plays (script thread, as today). New
-`settings.rs`: a tiny settings file under `host.data_dir()` (`sound: bool`, later `zoom`),
+`settings.rs`: a tiny settings file under `host.data_dir()` (`sound: bool`; future rows are M8
+candidates, e.g. glyph scale),
 missing/corrupt → defaults, never a panic (same posture as `saves.rs`). SOUND row on the title
 screen; ACCEPT cycles it in place.
 **Accept:** headless tests for waveform shape (length, range, envelope) and event → sound mapping;
@@ -337,16 +342,25 @@ here so §3/§5 stay true:
   playback is `host.audio().play_pcm(slot, 44_100, 1, &samples, 1.0)` — mono f32, gains baked in
   well under full scale, every clip starts/ends at (near) zero so nothing clicks.
 
-### M6 — Camera zoom (planned; experiment-first)
-Game-DeVIce's `zoom.rs` approach: native hashes (`SET_CAM_FOV`, `GAMEPLAY_CAM_COORD`, …) behind an
-init-time probe that logs which resolve on the installed build; steps [1.0, 1.5, 2.1, 3.2, 6.6]
-with Game-DeVIce's names; smooth per-tick interpolation. Applied while the app is open, original
-camera state restored on close. ZOOM row on the title screen; the step persists in `settings.rs`.
-The stock phone's model geometry is unknown to us and the hashes are build-specific (§6 risk 9),
-so this milestone is an experiment with a graceful exit, not a promise.
-**Accept (live):** stepping ZOOM visibly changes the phone's apparent size; if the native path proves
-infeasible, the row is hidden and the failure logged — no crash, no regression. Fallback, decided
-after the probe: UI zoom in the paint buffer (bigger cards + scrolling viewport, pure `ui.rs`).
+### M6 — Card glyph size ✅ (landed + live-accepted 2026-12-27)
+Resolved by the human's call, not by the planned camera-zoom experiment: bigger glyphs on the card
+face solved readability at the phone's native size, with no camera work and no scrolling.
+**Landed:** `a7d71d9` on `m6-zoom/base` (feat) + docs commit on `m6-zoom/docs`. 77 tests green
+headless; live-accepted 2026-12-27. Decisions made during M6, recorded here so §3/§5 stay true:
+- Uniform 1.5x: `RANK_SCALE`/`EDGE_SCALE`/`CENTER_SCALE` = 3 (was 2) in `ui.rs`, pub consts;
+  `draw_card`'s offsets derive from them (the old scale-2 literals `- 14`/`- 5`/`- 7` are gone), so
+  a future settings row retunes one const. `text_width` is pub; `tests/ui.rs` pins the scales and the
+  fit invariants (glyph stacks fit the 64×96 face and never overlap).
+- Scrolling viewport rejected by the human ("super ugly to play solitaire"): all 13 piles stay on
+  screen; card *width* can't grow anyway (7×64 + 6×8 gutters = 496 of the 512 px), so glyph scale is
+  the only lever that improves readability without touching layout.
+- Covered tableau cards stay readable: the overlap step is 64–72 px in real play (a pile holds ≤13
+  ranks) and the rank sits in the top ~25 px of each card — visible at any of these scales.
+- The edge suit was *not* sacrificed: at scale 3 all three glyph stacks fit with ~9–16 px gaps. The
+  human's sketch variant (rank 3 / no edge suit / centre 4) remains an M8 backlog candidate pending
+  their live preference.
+- Camera zoom via native hashes (Game-DeVIce `zoom.rs` pattern) deferred to M8 backlog: probe-first,
+  logs what resolves on the installed build (§6 risk 9). Not needed while glyph size reads well.
 
 ### M7 — Icon & release polish (planned)
 Procedural tile icon (`src/icon.rs`, Game-DeVIce's round-tile SDF pattern — ace/suit motif,
@@ -358,7 +372,9 @@ motif pixels; `cargo test` green.
 ### M8 — Backlog (not committed; pick later)
 Draw-3 setting · card deal/move animations · hint/solver (solitaire.gg has a backtracking+propagation
 solver to study) · more variants (freecell/spider — solitaire.gg's pile-options architecture is the
-reference) · VISE pause-menu row · hotkey to open (must not collide with F6).
+reference) · VISE pause-menu row · hotkey to open (must not collide with F6) · native-hash camera-zoom
+probe (Game-DeVIce `zoom.rs` pattern, §6 risk 9) in case card glyph size ever proves insufficient ·
+glyph-scale settings row (uniform 1.5x ↔ the human's sketch: rank 3 / no edge suit / centre 4).
 
 ## 6. Risks & open items
 
@@ -382,23 +398,25 @@ reference) · VISE pause-menu row · hotkey to open (must not collide with F6).
 7. **Script-thread IO** — save-on-close writes on the title's thread; fine at ~200 B. If the game ever
    hiccups on close, move to a write-behind thread (Game-DeVIce's `cable`/`keeper` patterns show how).
 8. **Win detection vs. "stuck"** — no auto-lose in MVP; player deals on. Solver/hint is M8.
-9. **Native hashes (M6 camera zoom)** — Game-DeVIce's `zoom.rs` calls natives by hash (`SET_CAM_FOV`
-    and friends) pinned to its game build, and its geometry constants describe its own Game Boy phone
-    model. The stock PengVIn phone's geometry is unknown to us and hashes may differ per build: M6
-    probes at init and logs what resolves; if the camera path proves infeasible, the fallback is UI
-    zoom in the paint buffer (bigger cards + scrolling viewport), which is pure and testable.
+9. ~~**Native hashes (M6 camera zoom)**~~ — deferred, not resolved away: M6 landed without any camera
+   work (card glyph sizes, §5), so the native-hash probe was never needed. Game-DeVIce's `zoom.rs`
+   calls natives by hash (`SET_CAM_FOV` and friends) pinned to its game build, and its geometry
+   constants describe its own Game Boy phone model; the stock PengVIn phone's geometry is unknown and
+   hashes may differ per build. Kept as M8 backlog (probe-first, graceful exit) in case glyph size
+   ever proves insufficient on a future build.
 
 ## 7. Testing strategy
 
 - `game.rs` is pure: every rule is a unit test with seeded RNG fixtures; no test needs the game process,
   the `.so`, or PengVIn installed. `cargo test --release` is the gate for M1–M7.
 - `tests/game.rs`: integration tests over the public engine API (deal → scripted moves → win).
-- `ui.rs`: test layout math (pile rects fit 512×1024, no overlap), not golden pixels; a render smoke test
-  that `render` fills the buffer and changes it when state changes.
+- `ui.rs`: test layout math (pile rects fit 512×1024, no overlap) and the M6 glyph-scale fit
+  (scales pinned; glyph stacks fit the card face and never overlap), not golden pixels; a render smoke
+  test that `render` fills the buffer and changes it when state changes.
 - `saves.rs`: round-trip encode/decode, version mismatch → `None`.
 - `sound.rs` (M5): pure waveform generators — length, range, envelope; event → sound mapping.
 - Manual acceptance per milestone happens in the live game (M0 tile appears; M2 winnable; M3 resume;
-  M4 undo; M5 audible + mute persists; M6 zoom steps; M7 icon shows).
+  M4 undo; M5 audible + mute persists; M6 glyph readability on the phone; M7 icon shows).
 
 ## 8. First implementation steps
 
