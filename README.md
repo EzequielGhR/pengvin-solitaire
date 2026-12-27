@@ -3,7 +3,22 @@
 Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car game's title.
 A native mod (ABI 1.7) written in Rust; see PLAN.md for the plan and AGENTS.md for how we work.
 
-**Status:** M0–M3 landed — playable board, save/resume, stats, title screen. 47 tests green headless.
+**Status:** M0–M4 landed — playable board, save/resume, stats, title screen, undo. 59 tests green headless.
+
+## Controls
+
+Navigation is the D-pad/arrows; the action buttons map onto a gamepad like this:
+
+| Phone press code | Action | Xbox | PlayStation |
+|---|---|---|---|
+| `PRESS_LEFT` / `PRESS_RIGHT` | walk the cursor through all 13 piles (wraps around) | ← / → | ← / → |
+| `PRESS_UP` / `PRESS_DOWN` | move the selection within a pile | ↑ / ↓ | ↑ / ↓ |
+| `PRESS_ACCEPT` | draw from the stock; pick up / place a run | A | ✕ (Cross) |
+| `PRESS_BACK` | cancel a carried run; with nothing carried, close the app | B | ○ (Circle) |
+| `PRESS_FIRST` | undo (session-only: empty after a new deal or a resume) | X | □ (Square) |
+| `PRESS_SECOND` | reserved (auto-foundation) | — | — |
+
+On the title screen the same arrows walk NEW GAME / RESUME / STATS, Accept activates, Back closes.
 
 ## Licence and attribution
 
