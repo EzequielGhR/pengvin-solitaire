@@ -12,6 +12,7 @@
 
 use crate::font;
 use crate::game::{Card, Game, Pile};
+use crate::sound;
 use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_FIRST, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
 
 /// Screen geometry (PLAN.md §3): top row = stock, waste, 4 foundations; below = 7 tableau
@@ -65,8 +66,11 @@ pub enum TitleChoice {
     Resume,
 }
 
-/// The title screen's rows, top to bottom. `title_sel` indexes this.
-pub const TITLE_ROWS: [&str; 3] = ["NEW GAME", "RESUME", "STATS"];
+/// The title screen's rows, top to bottom; `title_sel` indexes this. The SOUND row shows
+/// its current state (M5), so the list is a function of the setting, not a const.
+pub fn title_rows(sound_on: bool) -> [&'static str; 4] {
+    ["NEW GAME", "RESUME", "STATS", if sound_on { "SOUND ON" } else { "SOUND OFF" }]
+}
 
 /// Cursor state: which pile, and which card/position within it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +110,7 @@ pub struct Ui {
     pub won: bool,
     /// M3: which screen is showing (title → board, title → stats).
     pub mode: Mode,
-    /// M3: which title row is selected (indexes `TITLE_ROWS`).
+    /// M3: which title row is selected (indexes `title_rows`).
     pub title_sel: usize,
     /// M3: set by the title screen's ACCEPT on NEW GAME/RESUME; `lib.rs` consumes it
     /// (fresh deal or resume) and flips `mode` to `Board`.
@@ -117,6 +121,15 @@ pub struct Ui {
     /// M3 stats (games played, wins, best moves). Owned here so the stats screen can
     /// render it; `lib.rs` drives the mutations and persists after each change.
     pub stats: crate::saves::Stats,
+    /// M5: sound cues queued by press outcomes; `lib.rs` drains them after each press/wheel
+    /// and plays them (skipped entirely when `sound_on` is false).
+    pub sounds: Vec<sound::Event>,
+    /// M5: the sound setting (SOUND row on the title screen toggles it; `lib.rs` persists
+    /// it on the `sound_changed` edge).
+    pub sound_on: bool,
+    /// M5: edge — set when the SOUND row is toggled; consumed by `lib.rs` (persist + log),
+    /// same pattern as `just_won`.
+    pub sound_changed: bool,
 }
 
 impl Ui {
@@ -134,6 +147,9 @@ impl Ui {
             choice: None,
             just_won: false,
             stats: crate::saves::Stats::default(),
+            sounds: Vec::new(),
+            sound_on: true,
+            sound_changed: false,
         }
     }
 
@@ -152,11 +168,13 @@ impl Ui {
     fn press_title(&mut self, press: u32) -> bool {
         match press {
             PRESS_UP => {
-                self.title_sel = (self.title_sel + TITLE_ROWS.len() - 1) % TITLE_ROWS.len();
+                let n = title_rows(self.sound_on).len();
+                self.title_sel = (self.title_sel + n - 1) % n;
                 true
             }
             PRESS_DOWN => {
-                self.title_sel = (self.title_sel + 1) % TITLE_ROWS.len();
+                let n = title_rows(self.sound_on).len();
+                self.title_sel = (self.title_sel + 1) % n;
                 true
             }
             PRESS_LEFT | PRESS_RIGHT => true,
@@ -164,7 +182,15 @@ impl Ui {
                 match self.title_sel {
                     0 => self.choice = Some(TitleChoice::NewGame),
                     1 => self.choice = Some(TitleChoice::Resume),
-                    _ => self.mode = Mode::Stats, // STATS row: no IO, switch screens here
+                    2 => self.mode = Mode::Stats, // STATS row: no IO, switch screens here
+                    _ => {
+                        // SOUND row (M5): toggle in place; the edge is consumed by lib.rs,
+                        // which persists the setting. No cue plays while muting — and the
+                        // first press ON does not cue itself either (the queue drains after
+                        // this press, and nothing was queued before the toggle).
+                        self.sound_on = !self.sound_on;
+                        self.sound_changed = true;
+                    }
                 }
                 true
             }
@@ -237,7 +263,7 @@ impl Ui {
         }
         let n = notches.unsigned_abs().min((self.game.stock.len() + self.game.waste.len()) as u32) as usize;
         for _ in 0..n {
-            if !self.game.draw() {
+            if !self.draw_with_cue() {
                 break;
             }
         }
@@ -271,7 +297,7 @@ impl Ui {
     fn accept(&mut self) {
         match self.cursor.pile {
             Pile::Stock => {
-                self.game.draw();
+                self.draw_with_cue();
             }
             _ => match self.carrying {
                 None => self.lift(),
@@ -279,17 +305,32 @@ impl Ui {
                     if from == self.cursor.pile {
                         self.carrying = None; // accept on the source pile cancels the carry
                     } else if self.game.move_run(from, from_idx, self.cursor.pile) {
+                        self.sounds.push(sound::Event::Place);
                         self.carrying = None;
                         self.select_top(); // follow the move: cursor on the placed card(s)' pile top
                         if self.game.is_won() {
                             self.won = true;
                             self.just_won = true; // edge: lib.rs consumes it to record the win
+                            self.sounds.push(sound::Event::Win);
                         }
+                    } else {
+                        // Illegal placement: keep carrying, no state change (engine returned false).
+                        self.sounds.push(sound::Event::Invalid);
                     }
-                    // Illegal placement: keep carrying, no state change (engine returned false).
                 }
             },
         }
+    }
+
+    /// Draw the stock and queue the matching cue (M5): a click for an ordinary draw, the
+    /// sweep when the empty stock recycles the waste. Returns whether anything moved.
+    fn draw_with_cue(&mut self) -> bool {
+        let recycling = self.game.stock.is_empty() && !self.game.waste.is_empty();
+        if !self.game.draw() {
+            return false;
+        }
+        self.sounds.push(if recycling { sound::Event::Recycle } else { sound::Event::Draw });
+        true
     }
 
     /// Pick up whatever the cursor is on: a validated run from a tableau pile, or the single
@@ -320,7 +361,7 @@ impl Ui {
             chunk.copy_from_slice(&[24, 24, 32, 255]); // felt background
         }
         match self.mode {
-            Mode::Title => draw_title(buf, self.title_sel),
+            Mode::Title => draw_title(buf, self.title_sel, self.sound_on),
             Mode::Stats => draw_stats(buf, &self.stats),
             Mode::Board => {
                 if self.won {
@@ -536,14 +577,15 @@ fn draw_tableau(buf: &mut [u8], rect: Rect, i: usize, g: &Game, cursor: Cursor, 
     }
 }
 
-/// Title screen (M3): the app name + the row menu. The selected row gets the amber band.
-fn draw_title(buf: &mut [u8], sel: usize) {
+/// Title screen (M3): the app name + the row menu. The selected row gets the amber band;
+/// the SOUND row (M5) shows its current state.
+fn draw_title(buf: &mut [u8], sel: usize, sound_on: bool) {
     const HEAD: usize = 6;
     const ROW: usize = 3;
     let head = "SOLITAIRE";
     text(buf, head, (W - text_width(head, HEAD)) / 2, H / 4, HEAD, [255, 255, 255, 255]);
     let y0 = H / 2 - 110;
-    for (i, row) in TITLE_ROWS.iter().enumerate() {
+    for (i, row) in title_rows(sound_on).iter().enumerate() {
         let w = text_width(row, ROW);
         let y = y0 + i * 110;
         if i == sel {

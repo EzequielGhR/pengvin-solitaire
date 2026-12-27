@@ -4,7 +4,8 @@
 use pengvin_mod::phone::{PRESS_ACCEPT, PRESS_BACK, PRESS_DOWN, PRESS_FIRST, PRESS_LEFT, PRESS_RIGHT, PRESS_UP};
 use pengvin_solitaire::game::{Card, Game, Pile, SAVE_VERSION};
 use pengvin_solitaire::saves::Stats;
-use pengvin_solitaire::ui::{pile_order, slot_rect, Cursor, Mode, TitleChoice, Ui, TITLE_ROWS, CARD_H, CARD_W, H, W};
+use pengvin_solitaire::sound;
+use pengvin_solitaire::ui::{pile_order, slot_rect, title_rows, Cursor, Mode, TitleChoice, Ui, CARD_H, CARD_W, H, W};
 
 /// Card shorthand: suit 0 = spades, 1 = hearts, 2 = diamonds, 3 = clubs; rank 0 = Ace.
 fn c(suit: u8, rank: u8) -> Card {
@@ -53,6 +54,9 @@ fn ui_with(game: Game) -> Ui {
         choice: None,
         just_won: false,
         stats: Stats::default(),
+        sounds: Vec::new(),
+        sound_on: true,
+        sound_changed: false,
     }
 }
 
@@ -332,7 +336,7 @@ fn carrying_turns_the_cursor_blue() {
 fn title_screen_navigates_and_choices_route_to_lib() {
     let mut ui = ui_at_title();
     assert_eq!(ui.title_sel, 0);
-    assert_eq!(TITLE_ROWS[ui.title_sel], "NEW GAME");
+    assert_eq!(title_rows(ui.sound_on)[ui.title_sel], "NEW GAME");
 
     // UP/DOWN walk the rows, wrapping both ways.
     ui.press(PRESS_DOWN);
@@ -340,9 +344,11 @@ fn title_screen_navigates_and_choices_route_to_lib() {
     ui.press(PRESS_DOWN);
     assert_eq!(ui.title_sel, 2);
     ui.press(PRESS_DOWN);
+    assert_eq!(ui.title_sel, 3, "the SOUND row is fourth (M5)");
+    ui.press(PRESS_DOWN);
     assert_eq!(ui.title_sel, 0, "the row list wraps");
     ui.press(PRESS_UP);
-    assert_eq!(ui.title_sel, 2, "UP wraps backwards");
+    assert_eq!(ui.title_sel, 3, "UP wraps backwards");
     // LEFT/RIGHT are consumed no-ops on a vertical list.
     let before = ui.title_sel;
     ui.press(PRESS_LEFT);
@@ -350,6 +356,7 @@ fn title_screen_navigates_and_choices_route_to_lib() {
     assert_eq!(ui.title_sel, before);
 
     // STATS row: ACCEPT switches screens in-place (no IO); Back returns to the title.
+    ui.title_sel = 2;
     ui.press(PRESS_ACCEPT);
     assert_eq!(ui.mode, Mode::Stats);
     assert!(ui.press(PRESS_UP), "stats screen consumes input");
@@ -577,4 +584,109 @@ fn first_is_a_no_op_after_resume_until_new_moves_are_made() {
     ui.mode = Mode::Title;
     assert!(ui.press(PRESS_FIRST));
     assert_eq!(ui.mode, Mode::Title);
+}
+
+// --- M5: sound cues (PLAN.md §5) -----------------------------------------------------------------
+
+#[test]
+fn sound_row_toggles_in_place_and_raises_the_edge() {
+    let mut ui = ui_at_title();
+    assert!(ui.sound_on, "sound starts on");
+    assert_eq!(title_rows(ui.sound_on)[3], "SOUND ON");
+
+    // Walk to the SOUND row; ACCEPT toggles in place (the row stays selected).
+    for _ in 0..3 {
+        ui.press(PRESS_DOWN);
+    }
+    assert_eq!(ui.title_sel, 3);
+    ui.press(PRESS_ACCEPT);
+    assert!(!ui.sound_on);
+    assert!(ui.sound_changed, "the edge lib.rs consumes to persist");
+    assert_eq!(ui.mode, Mode::Title, "toggling stays on the title screen");
+    assert_eq!(title_rows(ui.sound_on)[3], "SOUND OFF");
+
+    // The row label repaints with the setting.
+    let mut muted = vec![0u8; W * H * 4];
+    ui.render(muted.as_mut_slice().try_into().unwrap());
+    // Toggling back works too; clearing the edge is lib.rs's job.
+    ui.sound_changed = false;
+    ui.press(PRESS_ACCEPT);
+    assert!(ui.sound_on, "the second toggle flips it back on");
+    assert!(ui.sound_changed);
+    let mut loud = vec![0u8; W * H * 4];
+    ui.render(loud.as_mut_slice().try_into().unwrap());
+    assert_ne!(muted, loud, "the SOUND row shows its state");
+}
+
+#[test]
+fn draws_and_recycles_queue_their_cues() {
+    let mut ui = Ui::new(1); // this seed deals a 24-card stock (tests/game.rs pins it)
+
+    // One click per draw: accept on the stock, and the wheel's notches.
+    ui.sounds.clear();
+    ui.press(PRESS_ACCEPT);
+    assert_eq!(ui.sounds, vec![sound::Event::Draw]);
+    ui.sounds.clear();
+    ui.wheel(23); // the rest of the stock
+    assert_eq!(ui.sounds, vec![sound::Event::Draw; 23]);
+    assert!(ui.game.stock.is_empty());
+
+    // The next draw recycles: the sweep, not the click.
+    ui.sounds.clear();
+    ui.press(PRESS_ACCEPT);
+    assert_eq!(ui.sounds, vec![sound::Event::Recycle]);
+    assert_eq!(ui.game.stock.len(), 24, "the waste went back into the stock");
+}
+
+#[test]
+fn place_and_invalid_cues_track_move_outcomes() {
+    // T0: 7♠ 6♥ 5♠ (a liftable run). T1: 8♦ (accepts the black 7). T2: 7♥ (rejects it).
+    let tab: [&[Card]; 7] = [
+        &[c(0, 6), c(1, 5), c(0, 4)],
+        &[c(2, 7)],
+        &[c(1, 6)],
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ];
+    let mut ui = ui_with(crafted(tab, Default::default(), &[]));
+
+    goto(&mut ui, Pile::Tableau(0));
+    ui.press(PRESS_DOWN); // idx 0: the bottom of the run
+    ui.sounds.clear();
+    ui.press(PRESS_ACCEPT); // lift: silent by design (not one of the five cues)
+    assert!(ui.sounds.is_empty());
+    assert_eq!(ui.carrying, Some((Pile::Tableau(0), 0)));
+
+    goto(&mut ui, Pile::Tableau(2)); // 7♥: same rank as our run head → illegal
+    ui.sounds.clear();
+    ui.press(PRESS_ACCEPT);
+    assert_eq!(ui.sounds, vec![sound::Event::Invalid], "the rejected placement buzzes");
+    assert_eq!(ui.carrying, Some((Pile::Tableau(0), 0)), "the carry survives");
+
+    goto(&mut ui, Pile::Tableau(1)); // 8♦: accepts
+    ui.sounds.clear();
+    ui.press(PRESS_ACCEPT);
+    assert_eq!(ui.sounds, vec![sound::Event::Place], "the legal placement thunks");
+    assert!(ui.carrying.is_none());
+}
+
+#[test]
+fn the_win_cue_fires_on_the_winning_placement() {
+    let mut ui = ui_with(win_fixture());
+    for target in [Pile::Foundation(3), Pile::Foundation(2), Pile::Foundation(1), Pile::Foundation(0)] {
+        goto(&mut ui, Pile::Stock);
+        ui.press(PRESS_ACCEPT); // draw
+        goto(&mut ui, Pile::Waste);
+        ui.press(PRESS_ACCEPT); // lift the king
+        goto(&mut ui, target);
+        ui.sounds.clear();
+        ui.press(PRESS_ACCEPT); // place
+        if !ui.won {
+            assert_eq!(ui.sounds, vec![sound::Event::Place], "ordinary placements thunk");
+        }
+    }
+    assert!(ui.won);
+    assert_eq!(ui.sounds, vec![sound::Event::Place, sound::Event::Win], "the winning placement also arpeggios");
 }
