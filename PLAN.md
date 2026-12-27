@@ -4,7 +4,7 @@ Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car 
 Written in Rust as a native PengVIn mod (ABI 1.7), depending on the `pengvin-mod` crate
 copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout ideas only, no code copied.
 
-**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 code complete (2026-12-26), live acceptance pending; M3 landed + live-accepted (2026-12-26). Rev 7 (2026-12-26): M4–M7 planned — undo, synthesized sound, camera zoom, tile icon; scope approved, implementation pending.
+**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 landed + live-accepted (2026-12-26); M3 landed + live-accepted (2026-12-26); M4 landed + live-accepted (2026-12-26). Rev 8 (2026-12-26): M4 landed — session-only undo on FIRST press; README gains a controls table (Accept/Back/undo ↔ Xbox/PlayStation). M5–M7 (sound, camera zoom, tile icon) implementation pending.
 
 **Revision history:**
 - Rev 1: initial formalization.
@@ -28,6 +28,11 @@ copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout 
   style native hashes, probe-first, UI-zoom fallback), M7 tile icon + release polish. Scope
   decisions: camera zoom over UI zoom; synthesized sound over shipped audio files; settings as
   in-app title-screen rows. Backlog renumbered M8. See §5 M4–M7, §6 risk 9.
+- Rev 8: M4 landed + live-accepted — session-only undo on FIRST press. Snapshot (13 pile contents +
+  moves counter) pushed before every successful `draw` (recycle included) and `move_run`; the stack
+  is empty after a new deal and after RESUME by construction, so the save format stays v1. README
+  gains a controls table (press code ↔ Xbox/PlayStation button). M2's live acceptance also confirmed
+  (2026-12-26). See §5 M4.
 
 ## 0. Reference files (full paths — check them directly, do not assume location)
 
@@ -215,16 +220,16 @@ during M1, recorded here so §3/§5 stay true:
   Waste recycling preserves draw order: `stock.extend(waste.drain(..).rev())`.
 - Purity is enforced by a test (`game_rs_has_zero_pengvin_imports`), not just review.
 
-### M2 — Playable on the phone ✅ (code complete 2026-12-26)
+### M2 — Playable on the phone ✅ (landed + live-accepted 2026-12-26)
 `ui.rs` board rendering (stock, waste, foundations, 7 columns, cursor highlight), press mapping per
 Section 3, tick-driven paint, win screen ("YOU WIN" + moves), new-game flow.
 **Accept:** a full Klondike game is winnable using only phone input (arrows + accept + back);
 cursor can reach every pile and card; back cancels a carry before closing; render never runs when
 nothing changed (dirty flag); no visible lag per press.
 
-**Landed (code):** four units in the working tree — ♠♥♦♣ glyphs in `font.rs`; pure `ui.rs` +
-`tests/ui.rs`; `lib.rs` wiring; this PLAN update. Commits land on `m2-playability/*` (human). 35
-tests green headless (9 lib + 15 engine + 11 UI). Decisions made during M2, recorded here so
+**Landed:** four units on `m2-playability/*` — ♠♥♦♣ glyphs in `font.rs` (`86e12d6`), pure
+`ui.rs` + `tests/ui.rs` (`5f1d394`), `lib.rs` wiring (`e95cb9c`), this PLAN update (`312b351`).
+35 tests green headless (9 lib + 15 engine + 11 UI). Decisions made during M2, recorded here so
 §3/§5 stay true:
 - Cursor model: LEFT/RIGHT walks one wrap-around sequence of all **13** piles; UP/DOWN moves within
   a pile; arriving on a pile selects its top card. Row transitions via UP/DOWN (top row ↔ tableau)
@@ -236,7 +241,8 @@ tests green headless (9 lib + 15 engine + 11 UI). Decisions made during M2, reco
   headless like `game.rs`.
 - Layout: cards 64×96, 8px gutter; top row centred (starts x=44), tableau row starts x=8; tableau
   overlap 3/4 card height, clamped so long piles stay on screen. `slot_rect` is public for §7 tests.
-- Live acceptance (winnable via phone input, no visible lag per press) is the remaining manual step.
+- Live acceptance passed (2026-12-26): a full Klondike game is winnable using only phone input,
+  with no visible lag per press.
 
 ### M3 — Persistence & stats ✅ (landed + live-accepted 2026-12-26)
 `saves.rs`: save on every `CLOSED_*`, resume on open, "new game" action (BACK twice? — decide in
@@ -265,7 +271,7 @@ restarts). Decisions made during M3, recorded here so §3/§5 stay true:
   win, so a win is never double-counted; resuming an already-won game shows the win screen without
   re-recording.
 
-### M4 — Undo (planned)
+### M4 — Undo ✅ (landed + live-accepted 2026-12-26)
 Session-only undo history in `game.rs`: a snapshot (13 pile lengths + 52 cards + moves counter)
 pushed before every successful `draw` and `move_run`; `undo()` pops and restores it exactly. Not
 persisted — the save format stays v1; the stack is empty after a new deal and after RESUME. Input:
@@ -274,6 +280,20 @@ is not a thing).
 **Accept:** `cargo test` green — undo restores exact piles and moves counter for stock draw, waste
 recycling, tableau and foundation moves; empty stack is a no-op; undoing a move un-counts it. Live:
 undo works on the phone.
+
+**Landed:** two units on `m4-undo/base` — the engine undo stack (`28b3773`) and the FIRST-press
+wiring (`ad50a6b`), docs on `m4-undo/docs`. 59 tests green headless (13 lib + 22 engine + 3 saves
++ 21 UI); live acceptance passed (undo on the phone). Decisions made during M4, recorded here so
+§3/§5 stay true:
+- Snapshot = the 13 pile contents + the moves counter, pushed only on a *successful* `draw` (waste
+  recycling included) and `move_run`; rejected moves push nothing, so the stack never holds state
+  an illegal action didn't change.
+- Session-only by construction: `Game::new` and `decode` both start with an empty stack, so undo
+  never crosses a save/resume and the save format stays v1 (67 tokens).
+- FIRST is a consumed no-op while carrying (Back cancels the carry first) and on the frozen win
+  screen; after an undo the cursor idx is clamped back into range when the pile under it shrank.
+- README gains a controls table: press code ↔ controller button (Accept A/✕, Back B/○, undo X/□;
+  navigation is D-pad/arrows only).
 
 ### M5 — Sound (planned)
 Synthesized audio, Game-DeVIce's `atm.rs` pattern: a pure `sound.rs` generates f32 waveforms
