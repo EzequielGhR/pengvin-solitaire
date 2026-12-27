@@ -484,10 +484,20 @@ fn text(buf: &mut [u8], s: &str, x: usize, y: usize, scale: usize, rgba: [u8; 4]
 }
 
 /// Pixel width of `text` at `scale`: each glyph is 5*scale wide plus a scale gap, minus the
-/// trailing gap (same metric as lib.rs's M0 `draw_text`).
-fn text_width(s: &str, scale: usize) -> usize {
+/// trailing gap (same metric as lib.rs's M0 `draw_text`). Public so `tests/ui.rs` can pin the
+/// M6 glyph scales against the card face.
+pub fn text_width(s: &str, scale: usize) -> usize {
     (s.chars().count() * 6 * scale).saturating_sub(scale)
 }
+
+/// M6 (PLAN.md §5): card-face glyph scales, in dot-font "dots" (1 dot = `scale` px).
+/// Uniform 1.5x of the M2 default (scale 2) is the live-tuned starting point; a follow-up
+/// PR may offer a settings row trading the edge suit away for a bigger centre pip.
+/// These consts are the single source of truth — every offset in `draw_card` derives
+/// from them, no scale-2 literals left behind.
+pub const RANK_SCALE: usize = 3;
+pub const EDGE_SCALE: usize = 3;
+pub const CENTER_SCALE: usize = 3;
 
 /// A face-up card: background, rank + suit in the corners, big suit in the middle.
 fn draw_card(buf: &mut [u8], x: usize, y: usize, card: Option<Card>, highlighted: bool, carrying: bool) {
@@ -502,10 +512,12 @@ fn draw_card(buf: &mut [u8], x: usize, y: usize, card: Option<Card>, highlighted
             }
             let ink = if c.is_red() { RED } else { BLACK };
             let rank = RANKS[c.rank() as usize];
-            text(buf, rank, x + 4, y + 4, 2, ink);
+            text(buf, rank, x + 4, y + 4, RANK_SCALE, ink);
             let suit = SUITS[c.suit() as usize];
-            text(buf, suit, x + 4, y + CARD_H - 4 - 14, 2, ink);
-            text(buf, suit, x + CARD_W / 2 - 5, y + CARD_H / 2 - 7, 2, ink);
+            // Offsets derive from the M6 scale consts: the edge suit sits EDGE_SCALE glyphs
+            // above the bottom margin, the centre pip is centred on both axes.
+            text(buf, suit, x + 4, y + CARD_H - 4 - 7 * EDGE_SCALE, EDGE_SCALE, ink);
+            text(buf, suit, x + CARD_W / 2 - text_width(suit, CENTER_SCALE) / 2, y + CARD_H / 2 - (7 * CENTER_SCALE) / 2, CENTER_SCALE, ink);
         }
     }
 }
