@@ -118,6 +118,159 @@ fn draw_1_with_unlimited_recycling() {
     assert!(g.draw(), "recycle works again — unlimited redeals");
 }
 
+// --- session undo (M4, PLAN.md §5) ---------------------------------------------------------
+
+/// Count how many `undo()` calls succeed before the stack runs dry (the stack depth).
+fn undo_depth(g: &mut Game) -> usize {
+    let mut n = 0;
+    while g.undo() {
+        n += 1;
+    }
+    n
+}
+
+#[test]
+fn undo_restores_a_stock_draw_exactly() {
+    let mut g = Game::new(1); // 24-card stock
+    let initial = g.encode();
+    assert_eq!(undo_depth(&mut g), 0, "a fresh deal has an empty undo stack");
+
+    assert!(g.draw());
+    assert_eq!(g.moves, 1);
+    assert!(g.undo(), "the draw is undoable");
+    assert_eq!(g.encode(), initial, "undo restores every pile and the moves counter");
+    assert_eq!(undo_depth(&mut g), 0, "undo consumed the snapshot");
+    assert!(!g.undo(), "an empty stack is a no-op, not a panic");
+}
+
+#[test]
+fn undo_restores_waste_recycling_exactly() {
+    let mut g = Game::new(1);
+    for _ in 0..24 {
+        assert!(g.draw());
+    }
+    let after_pass = g.encode();
+    assert!(g.draw(), "the 25th draw recycles the waste"); // recycle: no move counted
+    assert_eq!(g.moves, 24);
+
+    assert!(g.undo(), "the recycle itself is undoable");
+    assert_eq!(g.encode(), after_pass, "undo restores the pre-recycle piles exactly");
+    // And the restored state still behaves: the stock is empty again, so the next draw
+    // recycles once more (and again does not count a move).
+    assert!(g.draw());
+    assert_eq!(g.stock.len(), 24);
+    assert!(g.waste.is_empty());
+    assert_eq!(g.moves, 24, "the recycle still does not count a move");
+}
+
+#[test]
+fn undo_of_a_tableau_move_un_counts_it() {
+    // T0: 7♠ 6♥ 5♠ (liftable run). T1: 8♦ accepts the black 7.
+    let tab: [&[Card]; 7] = [
+        &[c(0, 6), c(1, 5), c(0, 4)],
+        &[c(2, 7)],
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ];
+    let mut g = crafted(&[], &[], tab, Default::default());
+    let initial = g.encode();
+
+    assert!(g.move_run(Pile::Tableau(0), 0, Pile::Tableau(1)));
+    assert_eq!(g.moves, 1);
+    assert!(g.undo());
+    assert_eq!(g.encode(), initial, "undo restores both piles and un-counts the move");
+    assert_eq!(g.moves, 0);
+}
+
+#[test]
+fn undo_of_a_foundation_move_restores_both_piles() {
+    // Foundation 0: A♠..3♠; tableau 0 top: 4♠ extends it.
+    let spades: Vec<Card> = (0..=2).map(|r| c(0, r)).collect();
+    let found: [&[Card]; 4] = [&spades, Default::default(), Default::default(), Default::default()];
+    let tab: [&[Card]; 7] = [
+        &[c(0, 3)],
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ];
+    let mut g = crafted(&[], &[], tab, found);
+    let initial = g.encode();
+
+    assert!(g.move_run(Pile::Tableau(0), 0, Pile::Foundation(0)));
+    assert_eq!(g.foundations[0].len(), 4);
+    assert_eq!(g.moves, 1);
+    assert!(g.undo());
+    assert_eq!(g.encode(), initial);
+}
+
+#[test]
+fn undo_unwinds_a_sequence_back_to_the_fresh_deal() {
+    let mut g = Game::new(77);
+    let initial = g.encode();
+    // A mixed session: draws past the stock's end (so a recycle happens), then waste →
+    // tableau/foundation moves — whatever is legal.
+    for _ in 0..30 {
+        g.draw();
+    }
+    for _ in 0..7 {
+        if g.waste.last().is_some() {
+            for p in 0..7 {
+                if g.move_run(Pile::Waste, 0, Pile::Tableau(p)) {
+                    break;
+                }
+            }
+            for f in 0..4 {
+                if g.move_run(Pile::Waste, 0, Pile::Foundation(f)) {
+                    break;
+                }
+            }
+        }
+    }
+    let depth = undo_depth(&mut g);
+    assert!(depth > 0, "the session made moves, so the stack is not empty");
+    assert_eq!(g.encode(), initial, "undoing the whole session restores the fresh deal");
+    assert_eq!(g.moves, 0);
+}
+
+#[test]
+fn rejected_moves_never_land_on_the_undo_stack() {
+    let tab: [&[Card]; 7] = [
+        &[c(0, 6), c(1, 5), c(0, 4)],
+        &[c(1, 6)], // red 7 top: rejects the black 7 run head (same colour)
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ];
+    let mut g = crafted(&[], &[], tab, Default::default());
+    assert_eq!(undo_depth(&mut g), 0);
+
+    assert!(!g.move_run(Pile::Tableau(0), 0, Pile::Tableau(1)), "illegal placement");
+    assert!(!g.move_run(Pile::Tableau(0), 0, Pile::Stock), "stock is never a destination");
+    assert!(!g.move_run(Pile::Waste, 0, Pile::Tableau(0)), "empty waste source");
+    assert_eq!(undo_depth(&mut g), 0, "every rejected move left the stack empty");
+}
+
+#[test]
+fn undo_stack_is_empty_after_decode() {
+    // Undo is session-only (PLAN.md M4): a resumed game starts with an empty stack, so
+    // FIRST after a RESUME is a no-op until the player makes new moves.
+    let mut g = Game::new(5);
+    assert!(g.draw());
+    assert!(g.draw());
+    let mut decoded = Game::decode(&g.encode()).expect("round-trip");
+    assert!(!decoded.undo(), "a decoded game has no undo history");
+    assert!(decoded.draw()); // fresh moves are undoable again
+    assert!(decoded.undo());
+}
+
 // --- run validation (can_lift) -------------------------------------------------
 
 #[test]
