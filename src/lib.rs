@@ -13,6 +13,9 @@
 //! the queue after each press/wheel and plays it via `host.audio().play_pcm` (short cues share
 //! slot 0, the win arpeggio gets slot 1 so it isn't cut off). The SOUND row on the title screen
 //! toggles the setting; `settings.rs` persists it under `host.data_dir()`.
+//!
+//! M7 (PLAN.md §5): icon — `icon.rs` draws the tile's ace-of-spades icon procedurally
+//! (Game-DeVIce's round-tile SDF pattern), wired via `Listing.icon` at init.
 
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -23,6 +26,7 @@ use pengvin_mod::{Host, LogLevel, NativeMod, declare_mod};
 
 mod font;
 pub mod game;
+pub mod icon;
 mod rng;
 pub mod saves;
 pub mod settings;
@@ -294,9 +298,13 @@ impl NativeMod for PengvinSolitaire {
             data_dir,
             clips,
         });
+        // M7: the procedural ace-of-spades tile icon (src/icon.rs), same Listing shape as
+        // Game-DeVIce's bill.rs.
+        let icon_pixels = icon::draw();
         let tile = Listing {
             key: "solitaire",
             name: "Solitaire",
+            icon: Some((icon::SIDE, icon::SIDE, &icon_pixels)),
             ..Listing::default()
         };
         let id = host
