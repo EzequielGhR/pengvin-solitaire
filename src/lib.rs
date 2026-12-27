@@ -7,6 +7,12 @@
 //! the `dirty` flag, painting happens in `NativeMod::tick` (PLAN.md §4). The mutex is the one
 //! piece of interior mutability the `&self` callbacks require (same shape as Game-DeVIce's
 //! `hand.rs`); it is never contended.
+//!
+//! M5 (PLAN.md §5): sound — `sound.rs` synthesizes the cues (no audio files); the clips are
+//! pre-generated once at init, and `ui.rs` queues an event per press outcome. `lib.rs` drains
+//! the queue after each press/wheel and plays it via `host.audio().play_pcm` (short cues share
+//! slot 0, the win arpeggio gets slot 1 so it isn't cut off). The SOUND row on the title screen
+//! toggles the setting; `settings.rs` persists it under `host.data_dir()`.
 
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -19,10 +25,12 @@ mod font;
 pub mod game;
 mod rng;
 pub mod saves;
+pub mod settings;
 pub mod sound;
 pub mod ui;
 
 use crate::game::{Game, Pile};
+use crate::settings::Settings;
 use crate::ui::{Cursor, Mode, TitleChoice, Ui, H, W};
 
 /// A nondeterministic seed for fresh deals (M3: NEW GAME deals; RESUME restores a save).
@@ -41,6 +49,9 @@ struct Solitaire {
     /// M3: persistence directory; empty when the host gave none (persistence then lives
     /// for the session only — stats still accumulate in memory, saves are skipped).
     data_dir: String,
+    /// M5: the synthesized clips, pre-generated once at init, indexed by `sound::Event as
+    /// usize` (pinned by `sound_events_index_their_clips` in the tests below).
+    clips: Vec<Vec<f32>>,
 }
 
 impl Solitaire {
@@ -148,6 +159,48 @@ impl Solitaire {
             self.host.log(LogLevel::Info, "solitaire: win recorded");
         }
     }
+
+    // --- M5 sound ---------------------------------------------------------------------------
+
+    /// SOUND row edge (M5): persist the setting when the host gave a data dir (session-only
+    /// otherwise, like the stats fallback), and log the new state.
+    fn consume_sound_toggle(&self) {
+        let changed = self.with_ui(|ui| std::mem::replace(&mut ui.sound_changed, false));
+        if !changed {
+            return;
+        }
+        let sound_on = self.with_ui(|ui| ui.sound_on);
+        if self.data_dir.is_empty() {
+            self.host.log(LogLevel::Info, &format!("solitaire: sound {sound_on} (session only — no data dir)"));
+            return;
+        }
+        match settings::save_settings(&self.data_dir, &Settings { sound_on }) {
+            Ok(()) => self.host.log(LogLevel::Info, &format!("solitaire: sound {sound_on}")),
+            Err(e) => self.host.log(LogLevel::Warn, &format!("solitaire: sound setting write failed: {e}")),
+        }
+    }
+
+    /// Drain the cue queue `ui.rs` filled and play it (M5). Skipped entirely when sound is
+    /// off — the queue is still drained, so it never grows while muted. Short cues share
+    /// slot 0 (one press produces at most one of them); the win arpeggio gets slot 1 so the
+    /// last placement's thunk doesn't cut it off (Game-DeVIce's `atm.rs` slot grouping).
+    fn play_queued_sounds(&self) {
+        let events = self.with_ui(|ui| std::mem::take(&mut ui.sounds));
+        if events.is_empty() {
+            return;
+        }
+        let sound_on = self.with_ui(|ui| ui.sound_on);
+        if !sound_on {
+            return;
+        }
+        for e in events {
+            let slot = match e {
+                sound::Event::Win => 1,
+                _ => 0,
+            };
+            self.host.audio().play_pcm(slot, sound::RATE, 1, &self.clips[e as usize], 1.0);
+        }
+    }
 }
 
 impl App for Solitaire {
@@ -157,7 +210,7 @@ impl App for Solitaire {
         let save_exists = !self.data_dir.is_empty() && std::path::Path::new(&self.data_dir).join(saves::SAVE_FILE).exists();
         self.with_ui(|ui| {
             ui.mode = Mode::Title;
-            ui.title_sel = if save_exists { 1 } else { 0 }; // TITLE_ROWS: 0 = NEW GAME, 1 = RESUME
+            ui.title_sel = if save_exists { 1 } else { 0 }; // title_rows: 0 = NEW GAME, 1 = RESUME
             ui.choice = None;
             ui.just_won = false;
         });
@@ -173,6 +226,8 @@ impl App for Solitaire {
             self.dirty.store(true, Ordering::Relaxed);
             self.consume_title_choice();
             self.consume_win();
+            self.consume_sound_toggle();
+            self.play_queued_sounds();
         }
         used
     }
@@ -181,6 +236,7 @@ impl App for Solitaire {
     fn wheel(&self, notches: i32) {
         self.with_ui(|ui| ui.wheel(notches));
         self.dirty.store(true, Ordering::Relaxed);
+        self.play_queued_sounds();
     }
 
     /// M3: save on every `CLOSED_*` — but only when a game was actually in play, so a
@@ -212,12 +268,31 @@ impl NativeMod for PengvinSolitaire {
         if data_dir.is_empty() {
             host.log(LogLevel::Warn, "solitaire: host gave no data dir; saves disabled, stats session-only");
         }
+        // M5: pre-generate the synthesized clips once (PLAN.md §5) — indexed by
+        // `sound::Event as usize`, so EVENTS must stay in enum order (pinned by a test).
+        let clips: Vec<Vec<f32>> = sound::EVENTS.iter().map(|&e| sound::clip(e)).collect();
+        // M5: the sound setting; missing or corrupt → defaults (sound on), same fallback
+        // posture as the save/stats files.
+        let settings = if data_dir.is_empty() {
+            Settings::default()
+        } else {
+            match settings::load_settings(&data_dir) {
+                Some(st) => st,
+                None => {
+                    host.log(LogLevel::Warn, "solitaire: no usable settings, using defaults (sound on)");
+                    Settings::default()
+                }
+            }
+        };
+        let mut ui = Ui::new(new_seed());
+        ui.sound_on = settings.sound_on;
         let solitaire = Arc::new(Solitaire {
             host,
             id: AtomicU32::new(0),
             dirty: AtomicBool::new(false),
-            ui: Mutex::new(Ui::new(new_seed())),
+            ui: Mutex::new(ui),
             data_dir,
+            clips,
         });
         let tile = Listing {
             key: "solitaire",
@@ -264,5 +339,15 @@ mod tests {
         assert_eq!(ui.cursor.pile, Pile::Stock);
         assert!(ui.carrying.is_none());
         assert!(!ui.won);
+    }
+
+    #[test]
+    fn sound_events_index_their_clips() {
+        // lib.rs pre-generates one clip per event, indexed by `Event as usize`
+        // (`Solitaire::clips`); pin that EVENTS stays in enum order so the indexing
+        // can't silently break.
+        for (i, &e) in sound::EVENTS.iter().enumerate() {
+            assert_eq!(e as usize, i, "EVENTS must stay in enum order");
+        }
     }
 }
