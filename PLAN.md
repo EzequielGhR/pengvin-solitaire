@@ -4,7 +4,7 @@ Klondike solitaire (draw 1) as an app on the in-game PengVIn phone, for the car 
 Written in Rust as a native PengVIn mod (ABI 1.7), depending on the `pengvin-mod` crate
 copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout ideas only, no code copied.
 
-**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 landed + live-accepted (2026-12-26); M3 landed + live-accepted (2026-12-26); M4 landed + live-accepted (2026-12-26). Rev 8 (2026-12-26): M4 landed — session-only undo on FIRST press; README gains a controls table (Accept/Back/undo ↔ Xbox/PlayStation). M5–M7 (sound, camera zoom, tile icon) implementation pending.
+**Status:** M0 landed (2026-12-25); M1 landed (2026-12-26); M2 landed + live-accepted (2026-12-26); M3 landed + live-accepted (2026-12-26); M4 landed + live-accepted (2026-12-26); M5 landed + live-accepted (2026-12-27). Rev 9 (2026-12-27): M5 landed — synthesized sound cues, settings file, SOUND title row. M6–M7 (camera zoom, tile icon) implementation pending.
 
 **Revision history:**
 - Rev 1: initial formalization.
@@ -33,6 +33,11 @@ copied from Game-DeVIce. Inspired by solitaire.gg (MIT, Scala) — rules/layout 
   is empty after a new deal and after RESUME by construction, so the save format stays v1. README
   gains a controls table (press code ↔ Xbox/PlayStation button). M2's live acceptance also confirmed
   (2026-12-26). See §5 M4.
+- Rev 9: M5 landed + live-accepted — synthesized sound cues (`sound.rs`: draw click, place thunk,
+  invalid buzz, recycle sweep, win arpeggio; no audio files), settings file (`settings.rs`: sound
+  on/off, versioned, missing/corrupt → defaults), wiring (`ui.rs` queues cues from press outcomes;
+  `lib.rs` pre-generates the clips at init and plays them via `host.audio().play_pcm`; SOUND row on
+  the title screen toggles and persists). 76 tests green headless. See §5 M5.
 
 ## 0. Reference files (full paths — check them directly, do not assume location)
 
@@ -133,7 +138,7 @@ pub enum Pile { Stock, Waste, Tableau(usize), Foundation(usize) }
 
 ```rust
 pub struct Cursor { pub pile: Pile, pub idx: usize }   // which pile, which position in it
-pub struct Ui { /* game, cursor, carrying, won, mode, title_sel, choice, just_won, stats — fields pub for the tests */ }
+pub struct Ui { /* game, cursor, carrying, won, mode, title_sel, choice, just_won, stats, sounds, sound_on, sound_changed — fields pub for the tests */ }
 impl Ui {
     pub fn new(seed: u64) -> Self;                     // fresh deal, cursor on the stock
     pub fn press(&mut self, press: u32) -> bool;        // false on the closing Back
@@ -295,7 +300,7 @@ wiring (`ad50a6b`), docs on `m4-undo/docs`. 59 tests green headless (13 lib + 22
 - README gains a controls table: press code ↔ controller button (Accept A/✕, Back B/○, undo X/□;
   navigation is D-pad/arrows only).
 
-### M5 — Sound (planned)
+### M5 — Sound ✅ (landed + live-accepted 2026-12-27)
 Synthesized audio, Game-DeVIce's `atm.rs` pattern: a pure `sound.rs` generates f32 waveforms
 (draw click, place thunk, invalid buzz, recycle sweep, win arpeggio), pre-generated once at init and
 played via `host.audio().play_pcm` on a clip slot; skipped when sound is off. `ui.rs` emits sound
@@ -305,6 +310,32 @@ missing/corrupt → defaults, never a panic (same posture as `saves.rs`). SOUND 
 screen; ACCEPT cycles it in place.
 **Accept:** headless tests for waveform shape (length, range, envelope) and event → sound mapping;
 live: draws/moves/invalid/win are audible, muting works, the setting persists across restarts.
+
+**Landed:** three units on `m5-sound/base` — synthesized cues (`ed619be`), settings file (`7d58091`),
+app wiring (`9d98636`), docs on `m5-sound/docs`. 76 tests green headless (19 lib + 22 engine +
+3 saves + 2 settings + 5 sound + 25 UI); live acceptance passed (draws/places/invalid/recycle/win
+audible, muting works, the setting persists across restarts). Decisions made during M5, recorded
+here so §3/§5 stay true:
+- Five cues, one per event: draw click (1175 Hz square, 28 ms), place thunk (196 Hz sine, 80 ms),
+  invalid buzz (two 185 Hz bursts with a rest — Game-DeVIce's "No"), recycle sweep (330→1760 Hz
+  geometric glide, 500 ms), win arpeggio (C5-E5-G5-C6 over a C4-G4-G4-C5 sine bass, ~1 s). No
+  title-navigation click (M8 backlog).
+- Recycle vs. draw: `ui.rs` detects stock-empty + waste-non-empty *before* drawing and queues
+  `Recycle` for that notch instead of `Draw` (the engine still does the actual recycle inside
+  `Game::draw`); the wheel queues one cue per notch.
+- Clip slots: short cues share slot 0 (one press produces at most one of them); the win arpeggio
+  gets slot 1 so the winning placement's thunk doesn't cut it off (Game-DeVIce's `atm.rs` grouping).
+- Events queue on `Ui` (`sounds: Vec<sound::Event>`); `lib.rs` drains the queue after every
+  press/wheel — even while muted, so it never grows. `sound_on` gates playback only; the state
+  still tracks press outcomes.
+- Settings format v1 = `1 <0|1>` (version digit, sound flag); strict decode, missing/corrupt →
+  defaults (sound **on**), never a panic — same posture as `saves.rs`. No data dir from the host →
+  session-only toggle (logged), like the stats fallback.
+- `TITLE_ROWS` const became `title_rows(sound_on) -> [&str; 4]`: the fourth row shows SOUND ON/OFF
+  and toggles in place on ACCEPT (edge `sound_changed`, consumed by `lib.rs` like `just_won`).
+- Clips are pre-generated once at init, indexed by `Event as usize` (order pinned by a test);
+  playback is `host.audio().play_pcm(slot, 44_100, 1, &samples, 1.0)` — mono f32, gains baked in
+  well under full scale, every clip starts/ends at (near) zero so nothing clicks.
 
 ### M6 — Camera zoom (planned; experiment-first)
 Game-DeVIce's `zoom.rs` approach: native hashes (`SET_CAM_FOV`, `GAMEPLAY_CAM_COORD`, …) behind an
