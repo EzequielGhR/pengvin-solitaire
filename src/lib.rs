@@ -19,6 +19,7 @@ mod font;
 pub mod game;
 mod rng;
 pub mod saves;
+pub mod sound;
 pub mod ui;
 
 use crate::game::{Game, Pile};
